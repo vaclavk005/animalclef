@@ -9,6 +9,7 @@ __pycache__/
 
 # Competition data & embeddings
 data/
+embeddings/
 !data/embeddings/.gitkeep
 *.npy
 *.npz
