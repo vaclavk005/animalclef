@@ -375,3 +375,158 @@ def save_run_artifacts(
 
     print(f"[log] Run artifacts saved to {run_dir}")
     return run_dir
+
+
+# ---------------------------------------------------------------------------
+# Validation split inspection report
+# ---------------------------------------------------------------------------
+
+
+def print_validation_report() -> None:
+    """Print an exhaustive summary of the current validation split and orientations."""
+    metadata = load_metadata()
+    val_splits = get_or_create_split(metadata)
+
+    sep_double = "=" * 80
+    sep_single = "-" * 80
+
+    print(sep_double)
+    print(" ANIMALCLEF 2026: VALIDATION SPLIT DETAILED REPORT")
+    print(f" Split cache file: {SPLIT_CACHE_PATH.resolve()}")
+    print(sep_double)
+
+    # 1. High-level summary table
+    summary_rows = []
+    for ds in DATASETS_WITH_LABELS:
+        sinfo = val_splits[ds]
+        id_split = sinfo["identity_split"]
+        sub = metadata[metadata["dataset"] == ds]
+
+        n_identities = sub["identity"].nunique()
+        n_images = len(sub)
+
+        n_train_only_ids = len(id_split["train_only"])
+        n_overlap_ids = len(id_split["overlap"])
+        n_new_ids = len(id_split["new"])
+
+        g_imgs = len(sinfo["gallery_image_ids"])
+        q_imgs = len(sinfo["query_image_ids"])
+
+        q_sub = sub[sub["image_id"].isin(sinfo["query_image_ids"])]
+        q_lookup_imgs = sum(q_sub["identity"].isin(id_split["overlap"]))
+        q_discovery_imgs = sum(q_sub["identity"].isin(id_split["new"]))
+
+        summary_rows.append({
+            "Dataset": ds,
+            "Total IDs": n_identities,
+            "Total Imgs": n_images,
+            "Train-only IDs": f"{n_train_only_ids} ({n_train_only_ids/n_identities*100:.1f}%)",
+            "Overlap IDs": f"{n_overlap_ids} ({n_overlap_ids/n_identities*100:.1f}%)",
+            "New IDs": f"{n_new_ids} ({n_new_ids/n_identities*100:.1f}%)",
+            "Gallery Imgs": g_imgs,
+            "Query Imgs": q_imgs,
+            "Query Lookup": f"{q_lookup_imgs} ({q_lookup_imgs/q_imgs*100:.1f}%)",
+            "Query Discovery": f"{q_discovery_imgs} ({q_discovery_imgs/q_imgs*100:.1f}%)",
+        })
+
+    df_summary = pd.DataFrame(summary_rows)
+    print("\n1. GLOBAL SPLIT OVERVIEW")
+    print(df_summary.to_string(index=False))
+
+    # 2. Detailed per-species analysis
+    print(f"\n{sep_single}")
+    print("2. PER-SPECIES DEEP DIVE (Identities, Dominance & Orientations)")
+    print(sep_single)
+
+    for ds in DATASETS_WITH_LABELS:
+        sinfo = val_splits[ds]
+        id_split = sinfo["identity_split"]
+        sub = metadata[metadata["dataset"] == ds].copy()
+
+        g_ids = set(sinfo["gallery_image_ids"])
+        q_ids = set(sinfo["query_image_ids"])
+
+        sub["role"] = "unknown"
+        sub.loc[sub["image_id"].isin(g_ids), "role"] = "Gallery"
+        sub.loc[sub["image_id"].isin(q_ids), "role"] = "Query"
+
+        sub["group"] = "unknown"
+        sub.loc[sub["identity"].isin(id_split["train_only"]), "group"] = "train_only"
+        sub.loc[sub["identity"].isin(id_split["overlap"]), "group"] = "overlap (Lookup)"
+        sub.loc[sub["identity"].isin(id_split["new"]), "group"] = "new (Discovery)"
+
+        sub["orientation_clean"] = sub["orientation"].fillna("unspecified")
+
+        # Embedding info
+        feats, all_ids, _ = load_embeddings(ds)
+
+        print(f"\n>>> [{ds}] <<<")
+        print(f"  Embedding shape:       {feats.shape} (dim={feats.shape[1]})")
+        print(f"  Total labeled samples: {len(sub)} across {sub['identity'].nunique()} unique identities")
+        print(f"  Gallery samples:       {len(g_ids)} ({len(g_ids)/len(sub)*100:.1f}%)")
+        print(f"  Query samples:         {len(q_ids)} ({len(q_ids)/len(sub)*100:.1f}%)")
+
+        # Query identity distribution stats
+        q_sub = sub[sub["role"] == "Query"]
+        q_id_counts = q_sub["identity"].value_counts()
+        print("\n  [Query Set Identity Statistics]")
+        print(
+            f"  Unique query identities: {len(q_id_counts)} "
+            f"({len(id_split['overlap'])} known overlap + {len(id_split['new'])} novel discovery)"
+        )
+        print(
+            f"  Images per query ID:     min={q_id_counts.min()}, "
+            f"median={q_id_counts.median():.1f}, "
+            f"mean={q_id_counts.mean():.1f}, "
+            f"max={q_id_counts.max()}"
+        )
+        print("  Top 5 dominant query identities:")
+        for rank, (ident, count) in enumerate(q_id_counts.head(5).items(), 1):
+            grp = "overlap" if ident in id_split["overlap"] else "new"
+            print(f"    {rank}. {ident} [{grp}]: {count} images ({count/len(q_sub)*100:.1f}% of query)")
+
+        # Orientation crosstab
+        print("\n  [Orientation Breakdown by Split Role & Group]")
+        ct = pd.crosstab(
+            sub["orientation_clean"],
+            [sub["role"], sub["group"]],
+            margins=True,
+            margins_name="Total",
+        )
+        print(ct.to_string())
+
+        # Overlap flank/orientation cross-match check
+        g_sub = sub[sub["role"] == "Gallery"]
+        overlap_ids = set(id_split["overlap"])
+        q_overlap = q_sub[q_sub["identity"].isin(overlap_ids)]
+
+        g_ori_per_id = g_sub.groupby("identity")["orientation_clean"].apply(set)
+        matching_ori = 0
+        total_overlap = len(q_overlap)
+
+        for _, row in q_overlap.iterrows():
+            ident = row["identity"]
+            ori = row["orientation_clean"]
+            if ident in g_ori_per_id and ori in g_ori_per_id[ident]:
+                matching_ori += 1
+
+        pct_match = (matching_ori / total_overlap) * 100 if total_overlap else 0
+        print(
+            f"\n  [Lookup Feasibility]: {matching_ori}/{total_overlap} ({pct_match:.1f}%) "
+            f"overlap query images share the EXACT SAME orientation with their gallery reference."
+        )
+
+    print(f"\n{sep_double}")
+    print(" NOTICE ON TEXAS HORNED LIZARDS (TexasHornedLizards)")
+    print(" TexasHornedLizards has NO training data in the competition.")
+    print(" It is evaluated purely as Discovery on the 274 test images.")
+    print(sep_double + "\n")
+
+
+def main() -> None:
+    """CLI entrypoint for running the validator report."""
+    print_validation_report()
+
+
+if __name__ == "__main__":
+    main()
