@@ -1,0 +1,377 @@
+"""Validation framework for AnimalCLEF 2026 clustering experiments.
+
+Handles:
+- Realistic 3-way identity split: train_only / overlap / new
+  - train_only (~50%): all images in gallery only
+  - overlap   (~25%): images split between gallery and query (Lookup)
+  - new       (~25%): all images in query only (Discovery)
+- Per-species ARI evaluation on query images
+- Stable parameter selection (smoothed plateau, conservative bias)
+- Atomic JSONL logging + per-run artifact saving
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import adjusted_rand_score
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_ROOT / "data"
+EMBEDDINGS_DIR = PROJECT_ROOT / "embeddings" / "train"
+RUNS_DIR = PROJECT_ROOT / "runs"
+SUMMARY_PATH = PROJECT_ROOT / "experiments_summary.jsonl"
+SPLIT_CACHE_PATH = PROJECT_ROOT / "val_split.json"
+
+# Datasets that have training labels (TexasHornedLizards is test-only)
+DATASETS_WITH_LABELS = ["LynxID2025", "SalamanderID2025", "SeaTurtleID2022"]
+
+# Friendly short names for JSONL columns
+_SPECIES_SHORT = {
+    "LynxID2025": "lynx",
+    "SalamanderID2025": "salamander",
+    "SeaTurtleID2022": "turtle",
+}
+
+
+# ---------------------------------------------------------------------------
+# Data loading helpers
+# ---------------------------------------------------------------------------
+
+
+def load_metadata() -> pd.DataFrame:
+    """Load the full metadata CSV and return only train rows with labels."""
+    df = pd.read_csv(DATA_DIR / "metadata.csv")
+    train = df[(df["split"] == "train") & df["identity"].notna()].copy()
+    train["image_id"] = train["image_id"].astype(int)
+    return train
+
+
+def load_embeddings(dataset_name: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Load precomputed embeddings for a dataset.
+
+    Returns:
+        Tuple of (embeddings, image_ids, labels).
+    """
+    path = EMBEDDINGS_DIR / f"{dataset_name}_train.npz"
+    data = np.load(path, allow_pickle=True)
+    return data["embeddings"], data["image_ids"], data["labels"]
+
+
+# ---------------------------------------------------------------------------
+# Validation split: 3-way (train_only / overlap / new)
+# ---------------------------------------------------------------------------
+
+
+def get_or_create_split(
+    metadata: pd.DataFrame,
+    seed: int = 42,
+) -> dict[str, dict[str, Any]]:
+    """Create or load a cached 3-way identity-level validation split.
+
+    For each dataset, identities are split into three groups:
+    - **train_only** (~50%): all images → gallery. These identities are
+      known at 'training time' but never queried.
+    - **overlap** (~25%): images split 50/50 between gallery and query.
+      Simulates Lookup (re-identification of known individuals).
+    - **new** (~25%): all images → query only. Simulates Discovery
+      (clustering of previously unseen individuals).
+
+    Only identities with >= 2 images are eligible for the overlap group
+    (need at least 1 image on each side). Single-image identities are
+    redistributed to train_only or new.
+
+    Returns:
+        ``{dataset_name: {"gallery_image_ids": [...], "query_image_ids": [...],
+        "identity_split": {"train_only": [...], "overlap": [...], "new": [...]}}}``
+    """
+    if SPLIT_CACHE_PATH.exists():
+        with open(SPLIT_CACHE_PATH, "r") as f:
+            return json.load(f)
+
+    rng = np.random.RandomState(seed)
+    splits: dict[str, dict[str, Any]] = {}
+
+    for dataset_name in DATASETS_WITH_LABELS:
+        group = metadata[metadata["dataset"] == dataset_name]
+        all_ids = group["identity"].unique().copy()
+        rng.shuffle(all_ids)
+
+        # Count images per identity for filtering
+        id_counts = group.groupby("identity")["image_id"].count()
+        multi_image_ids = set(id_counts[id_counts >= 2].index)
+
+        n = len(all_ids)
+        n_train_only = int(0.50 * n)
+        n_overlap_target = int(0.25 * n)
+
+        # Initial assignment
+        train_only_ids = list(all_ids[:n_train_only])
+        overlap_candidates = list(all_ids[n_train_only : n_train_only + n_overlap_target])
+        new_ids = list(all_ids[n_train_only + n_overlap_target :])
+
+        # Filter overlap: only identities with >= 2 images can be overlap.
+        # Single-image identities go to new (so they appear in query).
+        overlap_ids = []
+        for oid in overlap_candidates:
+            if oid in multi_image_ids:
+                overlap_ids.append(oid)
+            else:
+                new_ids.append(oid)
+
+        # Build gallery and query image lists
+        gallery_img_ids: list[int] = []
+        query_img_ids: list[int] = []
+
+        # Train-only: all images → gallery
+        gallery_img_ids.extend(
+            group[group["identity"].isin(train_only_ids)]["image_id"].tolist()
+        )
+
+        # Overlap: split images 50/50
+        for oid in overlap_ids:
+            oid_images = group[group["identity"] == oid]["image_id"].values.copy()
+            rng.shuffle(oid_images)
+            split_point = max(1, len(oid_images) // 2)
+            gallery_img_ids.extend(oid_images[:split_point].tolist())
+            query_img_ids.extend(oid_images[split_point:].tolist())
+
+        # New: all images → query
+        query_img_ids.extend(
+            group[group["identity"].isin(new_ids)]["image_id"].tolist()
+        )
+
+        splits[dataset_name] = {
+            "gallery_image_ids": gallery_img_ids,
+            "query_image_ids": query_img_ids,
+            "identity_split": {
+                "train_only": train_only_ids,
+                "overlap": overlap_ids,
+                "new": new_ids,
+            },
+        }
+
+        n_overlap_imgs = sum(
+            1 for img in query_img_ids
+            if group.loc[group["image_id"] == img, "identity"].iloc[0] in overlap_ids
+        ) if overlap_ids else 0
+        n_new_imgs = len(query_img_ids) - n_overlap_imgs
+
+        print(
+            f"  {dataset_name}: "
+            f"{len(train_only_ids)} train-only, "
+            f"{len(overlap_ids)} overlap, "
+            f"{len(new_ids)} new identities | "
+            f"gallery={len(gallery_img_ids)}, "
+            f"query={len(query_img_ids)} "
+            f"(~{n_overlap_imgs} lookup + ~{n_new_imgs} discovery)"
+        )
+
+    with open(SPLIT_CACHE_PATH, "w") as f:
+        json.dump(splits, f, indent=2)
+    print(f"Validation split saved to {SPLIT_CACHE_PATH}")
+    return splits
+
+
+# ---------------------------------------------------------------------------
+# Embedding filtering helpers
+# ---------------------------------------------------------------------------
+
+
+def _filter_embeddings(
+    dataset_name: str,
+    image_ids: list[int],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return (features, image_ids, labels) for a subset of images."""
+    embeddings, all_ids, all_labels = load_embeddings(dataset_name)
+    mask = np.isin(all_ids, image_ids)
+    return embeddings[mask], all_ids[mask], all_labels[mask]
+
+
+def get_query_embeddings(
+    dataset_name: str,
+    split_info: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return (features, image_ids, labels) for query images."""
+    return _filter_embeddings(dataset_name, split_info["query_image_ids"])
+
+
+def get_gallery_embeddings(
+    dataset_name: str,
+    split_info: dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return (features, image_ids, labels) for gallery images."""
+    return _filter_embeddings(dataset_name, split_info["gallery_image_ids"])
+
+
+# ---------------------------------------------------------------------------
+# Stable parameter selection
+# ---------------------------------------------------------------------------
+
+
+def _moving_average(arr: np.ndarray, window: int = 5) -> np.ndarray:
+    """Simple centered moving average (no scipy dependency)."""
+    kernel = np.ones(window) / window
+    # Pad edges to avoid shrinkage
+    pad = window // 2
+    padded = np.pad(arr, pad, mode="edge")
+    return np.convolve(padded, kernel, mode="valid")
+
+
+def find_stable_param(
+    param_grid: np.ndarray,
+    ari_scores: np.ndarray,
+    window: int = 5,
+    plateau_frac: float = 0.95,
+) -> tuple[float, int, np.ndarray]:
+    """Find a stable, conservative parameter value from a grid search.
+
+    Instead of picking the raw argmax (which may be a noisy spike), this:
+    1. Smooths the ARI curve with a moving average.
+    2. Identifies the plateau region (>= ``plateau_frac`` * peak).
+    3. Picks a conservative value at the **lower quarter** of the plateau
+       (= stricter merging = more clusters = over-clustering bias, which
+       is safer for ARI where under-clustering hurts more).
+
+    Args:
+        param_grid: 1D array of parameter values (eps or threshold).
+        ari_scores: 1D array of corresponding ARI scores.
+        window: Smoothing window size.
+        plateau_frac: Fraction of peak to define the plateau.
+
+    Returns:
+        ``(chosen_param, chosen_index, smoothed_scores)``
+    """
+    scores = np.array(ari_scores, dtype=float)
+    smoothed = _moving_average(scores, window)
+
+    peak_idx = int(np.argmax(smoothed))
+    peak_val = smoothed[peak_idx]
+
+    if peak_val <= 0:
+        # All zeros or negative — just return the raw argmax
+        return float(param_grid[peak_idx]), peak_idx, smoothed
+
+    # Find plateau region
+    plateau_mask = smoothed >= plateau_frac * peak_val
+    plateau_indices = np.where(plateau_mask)[0]
+
+    if len(plateau_indices) < 3:
+        # Very narrow peak — use smoothed argmax
+        return float(param_grid[peak_idx]), peak_idx, smoothed
+
+    # Conservative bias: pick the lower 25th percentile of the plateau
+    # (smaller param → more clusters → over-clustering → safer)
+    conservative_idx = plateau_indices[len(plateau_indices) // 4]
+    return float(param_grid[conservative_idx]), int(conservative_idx), smoothed
+
+
+# ---------------------------------------------------------------------------
+# Evaluation
+# ---------------------------------------------------------------------------
+
+
+def evaluate(
+    predictions: dict[int, str],
+    val_splits: dict[str, dict[str, Any]],
+    metadata: pd.DataFrame,
+) -> dict[str, float]:
+    """Compute per-species and mean ARI on query images.
+
+    Args:
+        predictions: ``{image_id: cluster_label}``
+        val_splits: as returned by :func:`get_or_create_split`
+        metadata: train metadata DataFrame
+
+    Returns:
+        Dict with ``ari_lynx``, ``ari_salamander``, ``ari_turtle``, ``ari_mean``.
+    """
+    scores: dict[str, float] = {}
+
+    for dataset_name, split_info in val_splits.items():
+        query_ids = split_info["query_image_ids"]
+        sub = metadata[metadata["image_id"].isin(query_ids)].copy()
+        y_true = sub["identity"].values
+        y_pred = [predictions[int(img_id)] for img_id in sub["image_id"]]
+        short = _SPECIES_SHORT[dataset_name]
+        scores[f"ari_{short}"] = round(float(adjusted_rand_score(y_true, y_pred)), 6)
+
+    per_species = [v for k, v in scores.items() if k.startswith("ari_")]
+    scores["ari_mean"] = round(float(np.mean(per_species)), 6)
+    return scores
+
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+
+
+def log_experiment(
+    exp_id: str,
+    method: str,
+    features: str,
+    params: dict[str, Any],
+    scores: dict[str, float],
+    notes: str = "",
+) -> None:
+    """Append one JSONL row to the central summary file."""
+    row = {
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "exp_id": exp_id,
+        "method": method,
+        "features": features,
+        "params": params,
+        **scores,
+        "notes": notes,
+    }
+    with open(SUMMARY_PATH, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    print(f"[log] Result appended to {SUMMARY_PATH}")
+
+
+def save_run_artifacts(
+    exp_id: str,
+    predictions: dict[int, str],
+    scores: dict[str, float],
+    params: dict[str, Any],
+    notes: str = "",
+    extra: dict[str, Any] | None = None,
+) -> Path:
+    """Save detailed per-run artifacts under ``runs/<exp_id>/``.
+
+    Saved files:
+    - ``predictions.json``: full ``{image_id: cluster_label}``
+    - ``scores.json``: ARI scores
+    - ``config.json``: parameters + notes
+    - (optional) any extra dicts passed via ``extra``
+    """
+    run_dir = RUNS_DIR / exp_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    with open(run_dir / "predictions.json", "w", encoding="utf-8") as f:
+        json.dump({str(k): v for k, v in predictions.items()}, f, indent=2)
+
+    with open(run_dir / "scores.json", "w", encoding="utf-8") as f:
+        json.dump(scores, f, indent=2)
+
+    config = {"exp_id": exp_id, "params": params, "notes": notes}
+    with open(run_dir / "config.json", "w", encoding="utf-8") as f:
+        json.dump(config, f, indent=2)
+
+    if extra:
+        for name, data in extra.items():
+            with open(run_dir / f"{name}.json", "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+
+    print(f"[log] Run artifacts saved to {run_dir}")
+    return run_dir

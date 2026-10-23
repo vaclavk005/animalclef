@@ -12,3 +12,8 @@ embeddings/
 *.npy
 *.npz
 *results/
+
+# Experiment outputs
+runs/
+experiments_summary.jsonl
+val_split.json
