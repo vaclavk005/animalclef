@@ -8,11 +8,7 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Competition data & embeddings
-data/
 embeddings/
-!data/embeddings/.gitkeep
 *.npy
 *.npz
-*.csv
-!sample_submission.csv
-submissions/
+*results/
