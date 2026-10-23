@@ -49,7 +49,7 @@ DEFAULT_AGGLOMERATIVE_PARAMS = {
     "LynxID2025": 0.58,
     "SalamanderID2025": 0.23,
     "SeaTurtleID2022": 0.38,
-    "TexasHornedLizards": 0.38,  # Derived from SeaTurtleID2022 (fellow reptile)
+    "TexasHornedLizards": 0.29,  # MiewID-MSv3 tuned threshold (prevents mega-clusters)
 }
 
 
@@ -201,10 +201,9 @@ def resolve_parameters(
     if lizard_param is not None:
         resolved["TexasHornedLizards"] = float(lizard_param)
     elif "TexasHornedLizards" not in resolved:
-        # Fallback for lizard (reptile, same as sea turtle)
-        turtle_param = resolved.get("SeaTurtleID2022", 0.38)
-        resolved["TexasHornedLizards"] = turtle_param
-        print(f"[info] Using SeaTurtle threshold ({turtle_param}) for TexasHornedLizards")
+        default_lizard = base_defaults.get("TexasHornedLizards", 0.29)
+        resolved["TexasHornedLizards"] = default_lizard
+        print(f"[info] Using default threshold ({default_lizard}) for TexasHornedLizards")
 
     return resolved
 
