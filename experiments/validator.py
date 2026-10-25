@@ -45,6 +45,32 @@ _SPECIES_SHORT = {
 
 
 # ---------------------------------------------------------------------------
+# JSON serialization helper
+# ---------------------------------------------------------------------------
+
+
+def _json_default(obj: Any) -> Any:
+    """Fallback JSON serializer for NumPy scalar types, arrays, and Path objects.
+
+    Args:
+        obj: Object to serialize.
+
+    Returns:
+        JSON-serializable representation of the object.
+
+    Raises:
+        TypeError: If the object cannot be converted to a serializable type.
+    """
+    if isinstance(obj, np.generic):
+        return obj.item()
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    if isinstance(obj, Path):
+        return str(obj)
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+# ---------------------------------------------------------------------------
 # Data loading helpers
 # ---------------------------------------------------------------------------
 
@@ -177,8 +203,8 @@ def get_or_create_split(
             f"(~{n_overlap_imgs} lookup + ~{n_new_imgs} discovery)"
         )
 
-    with open(SPLIT_CACHE_PATH, "w") as f:
-        json.dump(splits, f, indent=2)
+    with open(SPLIT_CACHE_PATH, "w", encoding="utf-8") as f:
+        json.dump(splits, f, indent=2, default=_json_default)
     print(f"Validation split saved to {SPLIT_CACHE_PATH}")
     return splits
 
@@ -220,9 +246,25 @@ def get_gallery_embeddings(
 
 
 def _moving_average(arr: np.ndarray, window: int = 5) -> np.ndarray:
-    """Simple centered moving average (no scipy dependency)."""
+    """Simple centered moving average (no scipy dependency).
+
+    Args:
+        arr: 1D array of values to smooth.
+        window: Smoothing window size. If even, increments by 1 to ensure
+            symmetric edge padding and array length preservation.
+
+    Returns:
+        1D array with the exact same length as ``arr``.
+    """
+    if len(arr) == 0:
+        return np.array([], dtype=float)
+    if window % 2 == 0:
+        window += 1
+    if window <= 1 or len(arr) <= 1:
+        return arr.copy().astype(float)
+
     kernel = np.ones(window) / window
-    # Pad edges to avoid shrinkage
+    # Pad edges to avoid shrinkage and maintain input length
     pad = window // 2
     padded = np.pad(arr, pad, mode="edge")
     return np.convolve(padded, kernel, mode="valid")
@@ -253,6 +295,10 @@ def find_stable_param(
         ``(chosen_param, chosen_index, smoothed_scores)``
     """
     scores = np.array(ari_scores, dtype=float)
+    if len(param_grid) != len(scores):
+        raise ValueError(
+            f"param_grid length ({len(param_grid)}) must match ari_scores length ({len(scores)})"
+        )
     smoothed = _moving_average(scores, window)
 
     peak_idx = int(np.argmax(smoothed))
@@ -282,14 +328,15 @@ def find_stable_param(
 
 
 def evaluate(
-    predictions: dict[int, str],
+    predictions: dict[int | str, Any],
     val_splits: dict[str, dict[str, Any]],
     metadata: pd.DataFrame,
 ) -> dict[str, float]:
     """Compute per-species and mean ARI on query images.
 
     Args:
-        predictions: ``{image_id: cluster_label}``
+        predictions: ``{image_id: cluster_label}`` mapping, accepting int or str keys
+            and arbitrary cluster labels (strings, integers, numpy types).
         val_splits: as returned by :func:`get_or_create_split`
         metadata: train metadata DataFrame
 
@@ -302,7 +349,10 @@ def evaluate(
         query_ids = split_info["query_image_ids"]
         sub = metadata[metadata["image_id"].isin(query_ids)].copy()
         y_true = sub["identity"].values
-        y_pred = [predictions[int(img_id)] for img_id in sub["image_id"]]
+        y_pred = [
+            predictions[int(img_id)] if int(img_id) in predictions else predictions[str(img_id)]
+            for img_id in sub["image_id"]
+        ]
         short = _SPECIES_SHORT[dataset_name]
         scores[f"ari_{short}"] = round(float(adjusted_rand_score(y_true, y_pred)), 6)
 
@@ -335,13 +385,13 @@ def log_experiment(
         "notes": notes,
     }
     with open(SUMMARY_PATH, "a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        f.write(json.dumps(row, ensure_ascii=False, default=_json_default) + "\n")
     print(f"[log] Result appended to {SUMMARY_PATH}")
 
 
 def save_run_artifacts(
     exp_id: str,
-    predictions: dict[int, str],
+    predictions: dict[int | str, Any],
     scores: dict[str, float],
     params: dict[str, Any],
     notes: str = "",
@@ -359,19 +409,19 @@ def save_run_artifacts(
     run_dir.mkdir(parents=True, exist_ok=True)
 
     with open(run_dir / "predictions.json", "w", encoding="utf-8") as f:
-        json.dump({str(k): v for k, v in predictions.items()}, f, indent=2)
+        json.dump({str(k): v for k, v in predictions.items()}, f, indent=2, default=_json_default)
 
     with open(run_dir / "scores.json", "w", encoding="utf-8") as f:
-        json.dump(scores, f, indent=2)
+        json.dump(scores, f, indent=2, default=_json_default)
 
     config = {"exp_id": exp_id, "params": params, "notes": notes}
     with open(run_dir / "config.json", "w", encoding="utf-8") as f:
-        json.dump(config, f, indent=2)
+        json.dump(config, f, indent=2, default=_json_default)
 
     if extra:
         for name, data in extra.items():
             with open(run_dir / f"{name}.json", "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+                json.dump(data, f, indent=2, default=_json_default)
 
     print(f"[log] Run artifacts saved to {run_dir}")
     return run_dir
