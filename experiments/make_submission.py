@@ -25,7 +25,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
-TEST_EMBEDDINGS_DIR = PROJECT_ROOT / "embeddings" / "test"
+EMBEDDINGS_DIR = PROJECT_ROOT / "embeddings"
 RUNS_DIR = PROJECT_ROOT / "runs"
 SAMPLE_SUBMISSION_PATH = DATA_DIR / "sample_submission.csv"
 
@@ -35,6 +35,22 @@ TEST_DATASETS = [
     "SeaTurtleID2022",
     "TexasHornedLizards",
 ]
+
+# Directory name mapping per dataset
+SPECIES_DIR_MAP = {
+    "LynxID2025": "lynx",
+    "SalamanderID2025": "salamander",
+    "SeaTurtleID2022": "seaturtle",
+    "TexasHornedLizards": "horned_lizard",
+}
+
+# Default backbone model per dataset
+DEFAULT_SPECIES_MODELS = {
+    "LynxID2025": "miewid",
+    "SalamanderID2025": "megadescriptor",
+    "SeaTurtleID2022": "megadescriptor",
+    "TexasHornedLizards": "megadescriptor",
+}
 
 # Default parameters from starter notebook
 DEFAULT_DBSCAN_PARAMS = {
@@ -49,7 +65,7 @@ DEFAULT_AGGLOMERATIVE_PARAMS = {
     "LynxID2025": 0.58,
     "SalamanderID2025": 0.23,
     "SeaTurtleID2022": 0.38,
-    "TexasHornedLizards": 0.29,  # MiewID-MSv3 tuned threshold (prevents mega-clusters)
+    "TexasHornedLizards": 0.38,  # Tuned agglomerative threshold
 }
 
 
@@ -58,11 +74,61 @@ DEFAULT_AGGLOMERATIVE_PARAMS = {
 # ---------------------------------------------------------------------------
 
 
-def load_test_embeddings(dataset_name: str) -> tuple[np.ndarray, np.ndarray]:
+def resolve_test_embedding_path(
+    dataset_name: str,
+    model: str | None = None,
+    crop_mode: str = "uncropped",
+) -> Path:
+    """Resolve path to test embedding .npz file under new structure or legacy fallback.
+
+    Args:
+        dataset_name: Name of the dataset (e.g., 'LynxID2025').
+        model: Backbone model name ('miewid', 'megadescriptor', etc.).
+            Defaults to species default from DEFAULT_SPECIES_MODELS.
+        crop_mode: Crop mode ('uncropped' or 'cropped').
+
+    Returns:
+        Path to resolved .npz file.
+
+    Raises:
+        FileNotFoundError: If the test NPZ file cannot be found.
+    """
+    selected_model = model or DEFAULT_SPECIES_MODELS.get(dataset_name, "megadescriptor")
+    species_dir = SPECIES_DIR_MAP.get(dataset_name, dataset_name.lower())
+
+    # 1. New structure:
+    #    - Lynx has no crop subfolder: embeddings/lynx/test_<model>.npz
+    #    - Others: embeddings/<species>/<crop_mode>/test_<model>.npz
+    if dataset_name == "LynxID2025":
+        new_path = EMBEDDINGS_DIR / species_dir / f"test_{selected_model}.npz"
+    else:
+        new_path = EMBEDDINGS_DIR / species_dir / crop_mode / f"test_{selected_model}.npz"
+
+    # 2. Legacy fallback: embeddings/test/<dataset_name>_test.npz
+    legacy_path = EMBEDDINGS_DIR / "test" / f"{dataset_name}_test.npz"
+
+    if new_path.exists():
+        return new_path
+    if legacy_path.exists():
+        return legacy_path
+
+    raise FileNotFoundError(
+        f"Test embeddings not found for dataset '{dataset_name}'. "
+        f"Checked new path: '{new_path}' and legacy path: '{legacy_path}'."
+    )
+
+
+def load_test_embeddings(
+    dataset_name: str,
+    model: str | None = None,
+    crop_mode: str = "uncropped",
+) -> tuple[np.ndarray, np.ndarray]:
     """Load test embeddings and image IDs for a given dataset.
 
     Args:
         dataset_name: Name of the dataset (e.g., 'LynxID2025').
+        model: Backbone model name. Defaults to species default.
+        crop_mode: Crop mode ('uncropped' or 'cropped'). Defaults to 'uncropped'.
 
     Returns:
         Tuple of (embeddings array, image_ids array).
@@ -70,10 +136,7 @@ def load_test_embeddings(dataset_name: str) -> tuple[np.ndarray, np.ndarray]:
     Raises:
         FileNotFoundError: If the test NPZ file is missing.
     """
-    path = TEST_EMBEDDINGS_DIR / f"{dataset_name}_test.npz"
-    if not path.exists():
-        raise FileNotFoundError(f"Test embeddings not found at {path}")
-
+    path = resolve_test_embedding_path(dataset_name, model=model, crop_mode=crop_mode)
     data = np.load(path, allow_pickle=True)
     return data["embeddings"], data["image_ids"]
 
@@ -219,6 +282,8 @@ def generate_submission(
     params: dict[str, float] | None = None,
     lizard_param: float | None = None,
     output_path: str | Path = "submission.csv",
+    crop_mode: str = "uncropped",
+    models: dict[str, str] | None = None,
 ) -> pd.DataFrame:
     """Generate and validate a submission CSV file for AnimalCLEF 2026.
 
@@ -250,7 +315,10 @@ def generate_submission(
     results_list: list[pd.DataFrame] = []
 
     for dataset_name in TEST_DATASETS:
-        features, img_ids = load_test_embeddings(dataset_name)
+        selected_model = models.get(dataset_name) if models else None
+        features, img_ids = load_test_embeddings(
+            dataset_name, model=selected_model, crop_mode=crop_mode
+        )
         param_val = active_params[dataset_name]
 
         if method == "agglomerative":
@@ -331,6 +399,13 @@ def main() -> None:
         default=None,
         help="Explicit parameter (threshold or eps) for TexasHornedLizards",
     )
+    parser.add_argument(
+        "--crop-mode",
+        type=str,
+        default="uncropped",
+        choices=["uncropped", "cropped"],
+        help="Crop mode for test embeddings (default: uncropped)",
+    )
     args = parser.parse_args()
 
     generate_submission(
@@ -338,6 +413,7 @@ def main() -> None:
         exp_id=args.exp_id,
         lizard_param=args.lizard_param,
         output_path=args.output,
+        crop_mode=args.crop_mode,
     )
 
 

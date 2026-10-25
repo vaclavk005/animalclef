@@ -19,3 +19,4 @@ experiments_summary.jsonl
 val_split.json
 submission*.csv
 submissions/
+data/images/

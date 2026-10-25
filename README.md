@@ -9,7 +9,7 @@ AnimalCLEF 2026 combines **Lookup + Discovery** across 4 animal species:
 - `LynxID2025` (*Lynx lynx*): Catalog available (Train + Test), *MiewID-MSv3* backbone.
 - `SalamanderID2025` (*Salamandra salamandra*): Catalog available (Train + Test), *MegaDescriptor-L-384* backbone.
 - `SeaTurtleID2022` (*Caretta caretta*): Catalog available (Train + Test), *MegaDescriptor-L-384* backbone.
-- `TexasHornedLizards` (*Phrynosoma cornutum*): **Discovery only** (Test only), *MiewID-MSv3* backbone.
+- `TexasHornedLizards` (*Phrynosoma cornutum*): **Discovery only** (Test only), *MegaDescriptor-L-384* backbone.
 
 Submissions are evaluated using the **Adjusted Rand Index (ARI)**.
 
@@ -26,8 +26,10 @@ animalclef/
 │   ├── competition_overview.md           # Species, setup, format, and metric details
 │   └── course_schedule.md                # Course milestones
 ├── embeddings/
-│   ├── train/                            # Train embeddings (Lynx, Salamander, Turtle)
-│   └── test/                             # Test embeddings (all 4 species)
+│   ├── lynx/                             # Eurasian lynx (train/test miewid & megadescriptor)
+│   ├── salamander/                       # Salamander (cropped & uncropped megadescriptor)
+│   ├── seaturtle/                        # Sea turtle (cropped & uncropped megadescriptor)
+│   └── horned_lizard/                    # Texas horned lizard (cropped & uncropped test-only)
 ├── experiments/
 │   ├── validator.py                      # Validation split, ARI eval, JSONL logger
 │   ├── exp01_baseline_dbscan.py          # Baseline DBSCAN (starter replication)
@@ -35,8 +37,9 @@ animalclef/
 │   ├── exp03_agglomerative.py            # Agglomerative clustering (linkage='average')
 │   └── make_submission.py                # Generates validated submissions/submission.csv
 ├── notebooks/
-│   ├── test_agglomerative_analysis.ipynb # Distance distributions, sweeps, 2D UMAP
-│   └── visualize_umap_embeddings.ipynb   # Exploratory UMAP embeddings analysis
+│   ├── extract_train_embeddings_colab.ipynb # Feature extraction & ZIP exporter pipeline
+│   ├── test_agglomerative_analysis.ipynb    # Distance distributions, sweeps, 2D UMAP
+│   └── visualize_umap_embeddings.ipynb      # Exploratory UMAP embeddings analysis
 ├── runs/                                 # Per-run artifacts (predictions, curves, config)
 ├── submissions/                          # Output submissions ready for Kaggle
 ├── experiments_summary.jsonl             # Central experiment leaderboard

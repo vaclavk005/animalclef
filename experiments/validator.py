@@ -28,13 +28,29 @@ from sklearn.metrics import adjusted_rand_score
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
-EMBEDDINGS_DIR = PROJECT_ROOT / "embeddings" / "train"
+EMBEDDINGS_DIR = PROJECT_ROOT / "embeddings"
 RUNS_DIR = PROJECT_ROOT / "runs"
 SUMMARY_PATH = PROJECT_ROOT / "experiments_summary.jsonl"
 SPLIT_CACHE_PATH = PROJECT_ROOT / "val_split.json"
 
 # Datasets that have training labels (TexasHornedLizards is test-only)
 DATASETS_WITH_LABELS = ["LynxID2025", "SalamanderID2025", "SeaTurtleID2022"]
+
+# Directory name mapping per dataset
+SPECIES_DIR_MAP = {
+    "LynxID2025": "lynx",
+    "SalamanderID2025": "salamander",
+    "SeaTurtleID2022": "seaturtle",
+    "TexasHornedLizards": "horned_lizard",
+}
+
+# Default backbone model per dataset
+DEFAULT_SPECIES_MODELS = {
+    "LynxID2025": "miewid",
+    "SalamanderID2025": "megadescriptor",
+    "SeaTurtleID2022": "megadescriptor",
+    "TexasHornedLizards": "megadescriptor",
+}
 
 # Friendly short names for JSONL columns
 _SPECIES_SHORT = {
@@ -83,15 +99,77 @@ def load_metadata() -> pd.DataFrame:
     return train
 
 
-def load_embeddings(dataset_name: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def resolve_embedding_path(
+    dataset_name: str,
+    split: str = "train",
+    model: str | None = None,
+    crop_mode: str = "uncropped",
+) -> Path:
+    """Resolve path to embedding .npz file under the new structure or legacy fallback.
+
+    Args:
+        dataset_name: Dataset identifier (e.g., 'LynxID2025').
+        split: Dataset split ('train' or 'test').
+        model: Backbone model ('miewid', 'megadescriptor', etc.). If None, selects default.
+        crop_mode: 'uncropped' or 'cropped'.
+
+    Returns:
+        Path to the resolved .npz file.
+
+    Raises:
+        FileNotFoundError: If the embedding file cannot be found.
+    """
+    selected_model = model or DEFAULT_SPECIES_MODELS.get(dataset_name, "megadescriptor")
+    species_dir = SPECIES_DIR_MAP.get(dataset_name, dataset_name.lower())
+
+    # 1. Check new hierarchy:
+    #    - Lynx has no crop subfolder: embeddings/lynx/<split>_<model>.npz
+    #    - Others: embeddings/<species>/<crop_mode>/<split>_<model>.npz
+    if dataset_name == "LynxID2025":
+        new_path = EMBEDDINGS_DIR / species_dir / f"{split}_{selected_model}.npz"
+    else:
+        new_path = EMBEDDINGS_DIR / species_dir / crop_mode / f"{split}_{selected_model}.npz"
+
+    # 2. Legacy fallback: embeddings/<split>/<dataset_name>_<split>.npz
+    legacy_path = EMBEDDINGS_DIR / split / f"{dataset_name}_{split}.npz"
+
+    if new_path.exists():
+        return new_path
+    if legacy_path.exists():
+        return legacy_path
+
+    raise FileNotFoundError(
+        f"Embedding file not found for dataset '{dataset_name}' (split='{split}'). "
+        f"Checked new path: '{new_path}' and legacy path: '{legacy_path}'."
+    )
+
+
+def load_embeddings(
+    dataset_name: str,
+    split: str = "train",
+    model: str | None = None,
+    crop_mode: str = "uncropped",
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Load precomputed embeddings for a dataset.
+
+    Args:
+        dataset_name: Name of dataset (e.g., 'LynxID2025').
+        split: Split name ('train' or 'test'). Defaults to 'train'.
+        model: Backbone model name. Defaults to species default.
+        crop_mode: Crop mode ('uncropped' or 'cropped'). Defaults to 'uncropped'.
 
     Returns:
         Tuple of (embeddings, image_ids, labels).
     """
-    path = EMBEDDINGS_DIR / f"{dataset_name}_train.npz"
+    path = resolve_embedding_path(
+        dataset_name=dataset_name,
+        split=split,
+        model=model,
+        crop_mode=crop_mode,
+    )
     data = np.load(path, allow_pickle=True)
-    return data["embeddings"], data["image_ids"], data["labels"]
+    labels = data["labels"] if "labels" in data else np.array([])
+    return data["embeddings"], data["image_ids"], labels
 
 
 # ---------------------------------------------------------------------------
@@ -217,9 +295,13 @@ def get_or_create_split(
 def _filter_embeddings(
     dataset_name: str,
     image_ids: list[int],
+    model: str | None = None,
+    crop_mode: str = "uncropped",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return (features, image_ids, labels) for a subset of images."""
-    embeddings, all_ids, all_labels = load_embeddings(dataset_name)
+    embeddings, all_ids, all_labels = load_embeddings(
+        dataset_name, split="train", model=model, crop_mode=crop_mode
+    )
     mask = np.isin(all_ids, image_ids)
     return embeddings[mask], all_ids[mask], all_labels[mask]
 
@@ -227,17 +309,25 @@ def _filter_embeddings(
 def get_query_embeddings(
     dataset_name: str,
     split_info: dict[str, Any],
+    model: str | None = None,
+    crop_mode: str = "uncropped",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return (features, image_ids, labels) for query images."""
-    return _filter_embeddings(dataset_name, split_info["query_image_ids"])
+    return _filter_embeddings(
+        dataset_name, split_info["query_image_ids"], model=model, crop_mode=crop_mode
+    )
 
 
 def get_gallery_embeddings(
     dataset_name: str,
     split_info: dict[str, Any],
+    model: str | None = None,
+    crop_mode: str = "uncropped",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return (features, image_ids, labels) for gallery images."""
-    return _filter_embeddings(dataset_name, split_info["gallery_image_ids"])
+    return _filter_embeddings(
+        dataset_name, split_info["gallery_image_ids"], model=model, crop_mode=crop_mode
+    )
 
 
 # ---------------------------------------------------------------------------
