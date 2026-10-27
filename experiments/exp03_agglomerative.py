@@ -10,131 +10,142 @@ Uses smoothed plateau selection with conservative bias (smaller threshold
 
 from __future__ import annotations
 
-import json
 import warnings
+from typing import Any
 
 import numpy as np
 from sklearn.cluster import AgglomerativeClustering
 from sklearn.metrics import adjusted_rand_score
 from sklearn.metrics.pairwise import cosine_similarity
 
+from experiments.base import BaseExperiment, TEST_DATASETS
 from experiments.validator import (
     DATASETS_WITH_LABELS,
     RUNS_DIR,
     evaluate,
     find_stable_param,
-    get_or_create_split,
-    get_query_embeddings,
-    load_metadata,
-    log_experiment,
-    save_run_artifacts,
 )
 
 warnings.filterwarnings("ignore", category=UserWarning, module="sklearn")
 
 # ---------------------------------------------------------------------------
-# Main
+# Experiment Class
 # ---------------------------------------------------------------------------
 
 THRESHOLD_GRID = np.linspace(0.05, 0.65, 61)
 
 
-def main() -> None:
-    metadata = load_metadata()
-    val_splits = get_or_create_split(metadata)
-    predictions: dict[int, str] = {}
-    best_params: dict[str, float] = {}
-    curve_data: dict[str, dict] = {}
+class Experiment03(BaseExperiment):
+    """Experiment 03: Agglomerative Clustering (average linkage) with threshold tuning."""
 
-    for dataset_name in DATASETS_WITH_LABELS:
-        features, img_ids, true_labels = get_query_embeddings(
-            dataset_name, val_splits[dataset_name]
-        )
-        sim_matrix = cosine_similarity(features)
-        dist_matrix = np.clip(1.0 - sim_matrix, 0.0, 2.0)
+    exp_id = "exp03_agglomerative_average"
+    method_name = "AgglomerativeClustering (linkage=average)"
+    features_description = "MegaDescriptor-L-384 / MiewID-MSv3"
 
-        # Sweep thresholds and record ARI
-        ari_scores = []
-        for thresh in THRESHOLD_GRID:
+    def run_validation(self) -> tuple[dict[str, Any], dict[str, float], dict[str, Any], str]:
+        """Run validation grid sweep over distance threshold for each species."""
+        predictions: dict[int, str] = {}
+        best_params: dict[str, float] = {}
+        curve_data: dict[str, dict[str, Any]] = {}
+
+        for dataset_name in DATASETS_WITH_LABELS:
+            features, img_ids, true_labels = self.get_query(dataset_name)
+            sim_matrix = cosine_similarity(features)
+            dist_matrix = np.clip(1.0 - sim_matrix, 0.0, 2.0)
+
+            # Sweep thresholds and record ARI
+            ari_scores: list[float] = []
+            for thresh in THRESHOLD_GRID:
+                model = AgglomerativeClustering(
+                    metric="precomputed",
+                    linkage="average",
+                    distance_threshold=float(thresh),
+                    n_clusters=None,
+                )
+                labels = model.fit_predict(dist_matrix)
+                ari = adjusted_rand_score(true_labels, labels)
+                ari_scores.append(float(ari))
+
+            ari_arr = np.array(ari_scores)
+            raw_best_idx = int(np.argmax(ari_arr))
+
+            # Stable plateau selection
+            chosen_thresh, chosen_idx, smoothed = find_stable_param(THRESHOLD_GRID, ari_arr)
+
             model = AgglomerativeClustering(
                 metric="precomputed",
                 linkage="average",
-                distance_threshold=float(thresh),
+                distance_threshold=chosen_thresh,
+                n_clusters=None,
+            )
+            final_labels = model.fit_predict(dist_matrix)
+            best_params[dataset_name] = round(chosen_thresh, 3)
+
+            print(
+                f"  {dataset_name}: "
+                f"raw_best_thresh={THRESHOLD_GRID[raw_best_idx]:.3f} (ARI={ari_arr[raw_best_idx]:.4f}), "
+                f"stable_thresh={chosen_thresh:.3f} (ARI={ari_arr[chosen_idx]:.4f})"
+            )
+
+            curve_data[dataset_name] = {
+                "threshold_values": THRESHOLD_GRID.tolist(),
+                "raw_ari": ari_arr.tolist(),
+                "smoothed_ari": smoothed.tolist(),
+                "raw_best_idx": raw_best_idx,
+                "chosen_idx": chosen_idx,
+            }
+
+            for img_id, label in zip(img_ids, final_labels):
+                predictions[int(img_id)] = f"cluster_{dataset_name}_{label}"
+
+        scores = evaluate(predictions, self.val_splits, self.metadata)
+
+        params: dict[str, Any] = {
+            "threshold_per_species": best_params,
+            "linkage": "average",
+            "threshold_grid": "0.05-0.65 (61 steps)",
+            "selection": "smoothed plateau, conservative (lower 25th pct)",
+        }
+        notes = "AgglomerativeClustering average linkage, stable plateau selection"
+
+        print(f"\n{'='*60}")
+        print(f"Experiment: {self.exp_id}")
+        print(f"Tuned thresholds: {best_params}")
+        print(f"Scores: {scores}")
+        print(f"{'='*60}\n")
+
+        _save_curve_plots(self.exp_id, curve_data)
+
+        return predictions, scores, params, notes
+
+    def predict_test(
+        self,
+        params: dict[str, Any],
+    ) -> dict[str, tuple[np.ndarray, list[Any] | np.ndarray]]:
+        """Run test set inference using tuned distance thresholds."""
+        thresholds = params.get("threshold_per_species", {})
+        test_preds: dict[str, tuple[np.ndarray, list[Any] | np.ndarray]] = {}
+
+        for dataset_name in TEST_DATASETS:
+            test_features, test_img_ids = self.load_test_features(dataset_name)
+            sim_matrix = cosine_similarity(test_features)
+            dist_matrix = np.clip(1.0 - sim_matrix, 0.0, 2.0)
+
+            thresh = float(thresholds.get(dataset_name, 0.38))
+            model = AgglomerativeClustering(
+                metric="precomputed",
+                linkage="average",
+                distance_threshold=thresh,
                 n_clusters=None,
             )
             labels = model.fit_predict(dist_matrix)
-            ari = adjusted_rand_score(true_labels, labels)
-            ari_scores.append(ari)
+            formatted = [f"cluster_{dataset_name}_{lbl}" for lbl in labels]
+            test_preds[dataset_name] = (test_img_ids, formatted)
 
-        ari_arr = np.array(ari_scores)
-        raw_best_idx = int(np.argmax(ari_arr))
-
-        # Stable plateau selection
-        chosen_thresh, chosen_idx, smoothed = find_stable_param(THRESHOLD_GRID, ari_arr)
-
-        # Final clustering with chosen threshold
-        model = AgglomerativeClustering(
-            metric="precomputed",
-            linkage="average",
-            distance_threshold=chosen_thresh,
-            n_clusters=None,
-        )
-        final_labels = model.fit_predict(dist_matrix)
-        best_params[dataset_name] = round(chosen_thresh, 3)
-
-        print(
-            f"  {dataset_name}: "
-            f"raw_best_thresh={THRESHOLD_GRID[raw_best_idx]:.3f} (ARI={ari_arr[raw_best_idx]:.4f}), "
-            f"stable_thresh={chosen_thresh:.3f} (ARI={ari_arr[chosen_idx]:.4f})"
-        )
-
-        # Save curve data
-        curve_data[dataset_name] = {
-            "threshold_values": THRESHOLD_GRID.tolist(),
-            "raw_ari": ari_arr.tolist(),
-            "smoothed_ari": smoothed.tolist(),
-            "raw_best_idx": raw_best_idx,
-            "chosen_idx": chosen_idx,
-        }
-
-        for img_id, label in zip(img_ids, final_labels):
-            predictions[int(img_id)] = f"cluster_{dataset_name}_{label}"
-
-    scores = evaluate(predictions, val_splits, metadata)
-
-    exp_id = "exp03_agglomerative_average"
-    params = {
-        "threshold_per_species": best_params,
-        "linkage": "average",
-        "threshold_grid": "0.05-0.65 (61 steps)",
-        "selection": "smoothed plateau, conservative (lower 25th pct)",
-    }
-    notes = "AgglomerativeClustering average linkage, stable plateau selection"
-
-    print(f"\n{'='*60}")
-    print(f"Experiment: {exp_id}")
-    print(f"Tuned thresholds: {best_params}")
-    print(f"Scores: {scores}")
-    print(f"{'='*60}\n")
-
-    log_experiment(
-        exp_id=exp_id,
-        method="AgglomerativeClustering (linkage=average)",
-        features="MegaDescriptor-L-384 / MiewID-MSv3",
-        params=params,
-        scores=scores,
-        notes=notes,
-    )
-    save_run_artifacts(
-        exp_id, predictions, scores, params, notes,
-        extra={"ari_curves": curve_data},
-    )
-
-    # Save ARI curve plots
-    _save_curve_plots(exp_id, curve_data)
+        return test_preds
 
 
-def _save_curve_plots(exp_id: str, curve_data: dict) -> None:
+def _save_curve_plots(exp_id: str, curve_data: dict[str, dict[str, Any]]) -> None:
     """Save per-species ARI-vs-threshold curve plots."""
     try:
         import matplotlib
@@ -145,6 +156,8 @@ def _save_curve_plots(exp_id: str, curve_data: dict) -> None:
         return
 
     run_dir = RUNS_DIR / exp_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+
     for dataset_name, data in curve_data.items():
         thresh_vals = data["threshold_values"]
         raw = data["raw_ari"]
@@ -155,8 +168,20 @@ def _save_curve_plots(exp_id: str, curve_data: dict) -> None:
         fig, ax = plt.subplots(figsize=(10, 5))
         ax.plot(thresh_vals, raw, alpha=0.4, label="Raw ARI", color="steelblue")
         ax.plot(thresh_vals, smooth, linewidth=2, label="Smoothed ARI", color="darkblue")
-        ax.axvline(thresh_vals[raw_best], color="red", linestyle=":", alpha=0.7, label=f"Raw max (t={thresh_vals[raw_best]:.3f})")
-        ax.axvline(thresh_vals[chosen], color="green", linestyle="--", linewidth=2, label=f"Chosen (t={thresh_vals[chosen]:.3f})")
+        ax.axvline(
+            thresh_vals[raw_best],
+            color="red",
+            linestyle=":",
+            alpha=0.7,
+            label=f"Raw max (t={thresh_vals[raw_best]:.3f})",
+        )
+        ax.axvline(
+            thresh_vals[chosen],
+            color="green",
+            linestyle="--",
+            linewidth=2,
+            label=f"Chosen (t={thresh_vals[chosen]:.3f})",
+        )
         ax.set_xlabel("distance_threshold")
         ax.set_ylabel("ARI")
         ax.set_title(f"{dataset_name} — ARI vs threshold (Agglomerative average)")
@@ -167,6 +192,10 @@ def _save_curve_plots(exp_id: str, curve_data: dict) -> None:
         plt.close(fig)
 
     print(f"[log] ARI curve plots saved to {run_dir}")
+
+
+def main() -> None:
+    Experiment03().cli()
 
 
 if __name__ == "__main__":

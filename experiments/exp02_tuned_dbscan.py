@@ -8,24 +8,20 @@ detection with a conservative bias toward smaller eps (= more clusters
 
 from __future__ import annotations
 
-import json
 import warnings
+from typing import Any
 
 import numpy as np
 from sklearn.cluster import DBSCAN
 from sklearn.metrics import adjusted_rand_score
 from sklearn.metrics.pairwise import cosine_similarity
 
+from experiments.base import BaseExperiment, TEST_DATASETS
 from experiments.validator import (
     DATASETS_WITH_LABELS,
     RUNS_DIR,
     evaluate,
     find_stable_param,
-    get_or_create_split,
-    get_query_embeddings,
-    load_metadata,
-    log_experiment,
-    save_run_artifacts,
 )
 
 warnings.filterwarnings("ignore", category=UserWarning, module="sklearn")
@@ -53,95 +49,102 @@ def run_dbscan(similarity: np.ndarray, eps: float) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Main
+# Experiment Class
 # ---------------------------------------------------------------------------
 
 EPS_GRID = np.linspace(0.05, 0.65, 61)
 
 
-def main() -> None:
-    metadata = load_metadata()
-    val_splits = get_or_create_split(metadata)
-    predictions: dict[int, str] = {}
-    best_params: dict[str, float] = {}
-    curve_data: dict[str, dict] = {}
-
-    for dataset_name in DATASETS_WITH_LABELS:
-        features, img_ids, true_labels = get_query_embeddings(
-            dataset_name, val_splits[dataset_name]
-        )
-        sim_matrix = cosine_similarity(features)
-
-        # Sweep eps and record ARI
-        ari_scores = []
-        for eps in EPS_GRID:
-            labels = run_dbscan(sim_matrix, eps)
-            ari = adjusted_rand_score(true_labels, labels)
-            ari_scores.append(ari)
-
-        ari_arr = np.array(ari_scores)
-        raw_best_idx = int(np.argmax(ari_arr))
-
-        # Stable plateau selection (conservative = smaller eps = more clusters)
-        chosen_eps, chosen_idx, smoothed = find_stable_param(EPS_GRID, ari_arr)
-
-        # Get final labels with chosen eps
-        final_labels = run_dbscan(sim_matrix, chosen_eps)
-        best_params[dataset_name] = round(chosen_eps, 3)
-
-        print(
-            f"  {dataset_name}: "
-            f"raw_best_eps={EPS_GRID[raw_best_idx]:.3f} (ARI={ari_arr[raw_best_idx]:.4f}), "
-            f"stable_eps={chosen_eps:.3f} (ARI={ari_arr[chosen_idx]:.4f})"
-        )
-
-        # Save curve data for artifacts
-        curve_data[dataset_name] = {
-            "eps_values": EPS_GRID.tolist(),
-            "raw_ari": ari_arr.tolist(),
-            "smoothed_ari": smoothed.tolist(),
-            "raw_best_idx": raw_best_idx,
-            "chosen_idx": chosen_idx,
-        }
-
-        for img_id, label in zip(img_ids, final_labels):
-            predictions[int(img_id)] = f"cluster_{dataset_name}_{label}"
-
-    scores = evaluate(predictions, val_splits, metadata)
+class Experiment02(BaseExperiment):
+    """Experiment 02: DBSCAN with per-species eps grid search and stable plateau tuning."""
 
     exp_id = "exp02_tuned_dbscan"
-    params = {
-        "eps_per_species": best_params,
-        "min_samples": 2,
-        "eps_grid": "0.05-0.65 (61 steps)",
-        "selection": "smoothed plateau, conservative (lower 25th pct)",
-    }
-    notes = "DBSCAN with per-species eps grid search, stable plateau selection"
+    method_name = "DBSCAN (tuned per species)"
+    features_description = "MegaDescriptor-L-384 / MiewID-MSv3"
 
-    print(f"\n{'='*60}")
-    print(f"Experiment: {exp_id}")
-    print(f"Tuned eps: {best_params}")
-    print(f"Scores: {scores}")
-    print(f"{'='*60}\n")
+    def run_validation(self) -> tuple[dict[str, Any], dict[str, float], dict[str, Any], str]:
+        """Run validation grid sweep over eps for each species."""
+        predictions: dict[int, str] = {}
+        best_params: dict[str, float] = {}
+        curve_data: dict[str, dict[str, Any]] = {}
 
-    log_experiment(
-        exp_id=exp_id,
-        method="DBSCAN (tuned per species)",
-        features="MegaDescriptor-L-384 / MiewID-MSv3",
-        params=params,
-        scores=scores,
-        notes=notes,
-    )
-    save_run_artifacts(
-        exp_id, predictions, scores, params, notes,
-        extra={"ari_curves": curve_data},
-    )
+        for dataset_name in DATASETS_WITH_LABELS:
+            features, img_ids, true_labels = self.get_query(dataset_name)
+            sim_matrix = cosine_similarity(features)
 
-    # Save ARI curve plots
-    _save_curve_plots(exp_id, curve_data)
+            # Sweep eps and record ARI
+            ari_scores: list[float] = []
+            for eps in EPS_GRID:
+                labels = run_dbscan(sim_matrix, eps)
+                ari = adjusted_rand_score(true_labels, labels)
+                ari_scores.append(float(ari))
+
+            ari_arr = np.array(ari_scores)
+            raw_best_idx = int(np.argmax(ari_arr))
+
+            # Stable plateau selection (conservative = smaller eps = more clusters)
+            chosen_eps, chosen_idx, smoothed = find_stable_param(EPS_GRID, ari_arr)
+
+            final_labels = run_dbscan(sim_matrix, chosen_eps)
+            best_params[dataset_name] = round(chosen_eps, 3)
+
+            print(
+                f"  {dataset_name}: "
+                f"raw_best_eps={EPS_GRID[raw_best_idx]:.3f} (ARI={ari_arr[raw_best_idx]:.4f}), "
+                f"stable_eps={chosen_eps:.3f} (ARI={ari_arr[chosen_idx]:.4f})"
+            )
+
+            curve_data[dataset_name] = {
+                "eps_values": EPS_GRID.tolist(),
+                "raw_ari": ari_arr.tolist(),
+                "smoothed_ari": smoothed.tolist(),
+                "raw_best_idx": raw_best_idx,
+                "chosen_idx": chosen_idx,
+            }
+
+            for img_id, label in zip(img_ids, final_labels):
+                predictions[int(img_id)] = f"cluster_{dataset_name}_{label}"
+
+        scores = evaluate(predictions, self.val_splits, self.metadata)
+
+        params: dict[str, Any] = {
+            "eps_per_species": best_params,
+            "min_samples": 2,
+            "eps_grid": "0.05-0.65 (61 steps)",
+            "selection": "smoothed plateau, conservative (lower 25th pct)",
+        }
+        notes = "DBSCAN with per-species eps grid search, stable plateau selection"
+
+        print(f"\n{'='*60}")
+        print(f"Experiment: {self.exp_id}")
+        print(f"Tuned eps: {best_params}")
+        print(f"Scores: {scores}")
+        print(f"{'='*60}\n")
+
+        _save_curve_plots(self.exp_id, curve_data)
+
+        return predictions, scores, params, notes
+
+    def predict_test(
+        self,
+        params: dict[str, Any],
+    ) -> dict[str, tuple[np.ndarray, list[Any] | np.ndarray]]:
+        """Run test set inference using tuned eps values."""
+        eps_dict = params.get("eps_per_species", {})
+        test_preds: dict[str, tuple[np.ndarray, list[Any] | np.ndarray]] = {}
+
+        for dataset_name in TEST_DATASETS:
+            test_features, test_img_ids = self.load_test_features(dataset_name)
+            sim_matrix = cosine_similarity(test_features)
+            eps = float(eps_dict.get(dataset_name, 0.24))
+            labels = run_dbscan(sim_matrix, eps)
+            formatted = [f"cluster_{dataset_name}_{lbl}" for lbl in labels]
+            test_preds[dataset_name] = (test_img_ids, formatted)
+
+        return test_preds
 
 
-def _save_curve_plots(exp_id: str, curve_data: dict) -> None:
+def _save_curve_plots(exp_id: str, curve_data: dict[str, dict[str, Any]]) -> None:
     """Save per-species ARI-vs-eps curve plots."""
     try:
         import matplotlib
@@ -152,6 +155,8 @@ def _save_curve_plots(exp_id: str, curve_data: dict) -> None:
         return
 
     run_dir = RUNS_DIR / exp_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+
     for dataset_name, data in curve_data.items():
         eps_vals = data["eps_values"]
         raw = data["raw_ari"]
@@ -162,8 +167,20 @@ def _save_curve_plots(exp_id: str, curve_data: dict) -> None:
         fig, ax = plt.subplots(figsize=(10, 5))
         ax.plot(eps_vals, raw, alpha=0.4, label="Raw ARI", color="steelblue")
         ax.plot(eps_vals, smooth, linewidth=2, label="Smoothed ARI", color="darkblue")
-        ax.axvline(eps_vals[raw_best], color="red", linestyle=":", alpha=0.7, label=f"Raw max (eps={eps_vals[raw_best]:.3f})")
-        ax.axvline(eps_vals[chosen], color="green", linestyle="--", linewidth=2, label=f"Chosen (eps={eps_vals[chosen]:.3f})")
+        ax.axvline(
+            eps_vals[raw_best],
+            color="red",
+            linestyle=":",
+            alpha=0.7,
+            label=f"Raw max (eps={eps_vals[raw_best]:.3f})",
+        )
+        ax.axvline(
+            eps_vals[chosen],
+            color="green",
+            linestyle="--",
+            linewidth=2,
+            label=f"Chosen (eps={eps_vals[chosen]:.3f})",
+        )
         ax.set_xlabel("eps")
         ax.set_ylabel("ARI")
         ax.set_title(f"{dataset_name} — ARI vs eps (DBSCAN)")
@@ -174,6 +191,10 @@ def _save_curve_plots(exp_id: str, curve_data: dict) -> None:
         plt.close(fig)
 
     print(f"[log] ARI curve plots saved to {run_dir}")
+
+
+def main() -> None:
+    Experiment02().cli()
 
 
 if __name__ == "__main__":

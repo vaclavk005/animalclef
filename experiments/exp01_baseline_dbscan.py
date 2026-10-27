@@ -8,18 +8,16 @@ Replicates the exact approach from the starter notebook:
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 from sklearn.cluster import DBSCAN
 from sklearn.metrics.pairwise import cosine_similarity
 
+from experiments.base import BaseExperiment, TEST_DATASETS
 from experiments.validator import (
     DATASETS_WITH_LABELS,
     evaluate,
-    get_or_create_split,
-    get_query_embeddings,
-    load_metadata,
-    log_experiment,
-    save_run_artifacts,
 )
 
 # ---------------------------------------------------------------------------
@@ -30,6 +28,7 @@ EPS_OPT: dict[str, float] = {
     "LynxID2025": 0.3,
     "SalamanderID2025": 0.2,
     "SeaTurtleID2022": 0.4,
+    "TexasHornedLizards": 0.24,
 }
 
 
@@ -51,45 +50,63 @@ def run_dbscan(similarity: np.ndarray, eps: float) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# Main
+# Experiment Class
 # ---------------------------------------------------------------------------
 
 
-def main() -> None:
-    metadata = load_metadata()
-    val_splits = get_or_create_split(metadata)
-    predictions: dict[int, str] = {}
-
-    for dataset_name in DATASETS_WITH_LABELS:
-        features, img_ids, _ = get_query_embeddings(dataset_name, val_splits[dataset_name])
-
-        sim_matrix = cosine_similarity(features)
-        eps = EPS_OPT[dataset_name]
-        labels = run_dbscan(sim_matrix, eps)
-
-        for img_id, label in zip(img_ids, labels):
-            predictions[int(img_id)] = f"cluster_{dataset_name}_{label}"
-
-    scores = evaluate(predictions, val_splits, metadata)
+class Experiment01(BaseExperiment):
+    """Experiment 01: Baseline DBSCAN replicating starter notebook settings."""
 
     exp_id = "exp01_baseline_dbscan"
-    params = {"eps_per_species": EPS_OPT, "min_samples": 2}
-    notes = "Exact starter notebook replication: DBSCAN min_samples=2, per-species eps, relabel noise"
+    method_name = "DBSCAN (Starter Baseline)"
+    features_description = "MegaDescriptor-L-384 / MiewID-MSv3"
 
-    print(f"\n{'='*60}")
-    print(f"Experiment: {exp_id}")
-    print(f"Scores: {scores}")
-    print(f"{'='*60}\n")
+    def run_validation(self) -> tuple[dict[str, Any], dict[str, float], dict[str, Any], str]:
+        """Run validation on query split using starter eps parameters."""
+        predictions: dict[int, str] = {}
 
-    log_experiment(
-        exp_id=exp_id,
-        method="DBSCAN",
-        features="MegaDescriptor-L-384 / MiewID-MSv3",
-        params=params,
-        scores=scores,
-        notes=notes,
-    )
-    save_run_artifacts(exp_id, predictions, scores, params, notes)
+        for dataset_name in DATASETS_WITH_LABELS:
+            features, img_ids, _ = self.get_query(dataset_name)
+            sim_matrix = cosine_similarity(features)
+            eps = EPS_OPT[dataset_name]
+            labels = run_dbscan(sim_matrix, eps)
+
+            for img_id, label in zip(img_ids, labels):
+                predictions[int(img_id)] = f"cluster_{dataset_name}_{label}"
+
+        scores = evaluate(predictions, self.val_splits, self.metadata)
+
+        params = {"eps_per_species": EPS_OPT, "min_samples": 2}
+        notes = "Exact starter notebook replication: DBSCAN min_samples=2, per-species eps, relabel noise"
+
+        print(f"\n{'='*60}")
+        print(f"Experiment: {self.exp_id}")
+        print(f"Scores: {scores}")
+        print(f"{'='*60}\n")
+
+        return predictions, scores, params, notes
+
+    def predict_test(
+        self,
+        params: dict[str, Any],
+    ) -> dict[str, tuple[np.ndarray, list[Any] | np.ndarray]]:
+        """Run test inference using starter eps values."""
+        eps_dict = params.get("eps_per_species", EPS_OPT)
+        test_preds: dict[str, tuple[np.ndarray, list[Any] | np.ndarray]] = {}
+
+        for dataset_name in TEST_DATASETS:
+            test_features, test_img_ids = self.load_test_features(dataset_name)
+            sim_matrix = cosine_similarity(test_features)
+            eps = float(eps_dict.get(dataset_name, 0.24))
+            labels = run_dbscan(sim_matrix, eps)
+            formatted = [f"cluster_{dataset_name}_{lbl}" for lbl in labels]
+            test_preds[dataset_name] = (test_img_ids, formatted)
+
+        return test_preds
+
+
+def main() -> None:
+    Experiment01().cli()
 
 
 if __name__ == "__main__":
