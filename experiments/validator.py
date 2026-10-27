@@ -49,7 +49,7 @@ DEFAULT_SPECIES_MODELS = {
     "LynxID2025": "miewid",
     "SalamanderID2025": "megadescriptor",
     "SeaTurtleID2022": "megadescriptor",
-    "TexasHornedLizards": "megadescriptor",
+    "TexasHornedLizards": "miewid",
 }
 
 # Friendly short names for JSONL columns

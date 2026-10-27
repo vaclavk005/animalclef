@@ -29,10 +29,15 @@ from experiments.validator import (
 warnings.filterwarnings("ignore", category=UserWarning, module="sklearn")
 
 # ---------------------------------------------------------------------------
-# Experiment Class
+# Constants
 # ---------------------------------------------------------------------------
 
 THRESHOLD_GRID = np.linspace(0.05, 0.65, 61)
+
+
+# ---------------------------------------------------------------------------
+# Experiment Class
+# ---------------------------------------------------------------------------
 
 
 class Experiment03(BaseExperiment):
@@ -131,7 +136,8 @@ class Experiment03(BaseExperiment):
             sim_matrix = cosine_similarity(test_features)
             dist_matrix = np.clip(1.0 - sim_matrix, 0.0, 2.0)
 
-            thresh = float(thresholds.get(dataset_name, 0.38))
+            default_thresh = 0.29 if dataset_name == "TexasHornedLizards" else 0.38
+            thresh = float(thresholds.get(dataset_name, default_thresh))
             model = AgglomerativeClustering(
                 metric="precomputed",
                 linkage="average",
@@ -139,6 +145,10 @@ class Experiment03(BaseExperiment):
                 n_clusters=None,
             )
             labels = model.fit_predict(dist_matrix)
+            print(
+                f"  {dataset_name:20s}: {len(test_img_ids)} test images -> "
+                f"{len(np.unique(labels))} clusters (thresh={thresh:.3f})"
+            )
             formatted = [f"cluster_{dataset_name}_{lbl}" for lbl in labels]
             test_preds[dataset_name] = (test_img_ids, formatted)
 

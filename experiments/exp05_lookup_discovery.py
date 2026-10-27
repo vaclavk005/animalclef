@@ -52,7 +52,7 @@ DISCOVERY_THRESHOLDS: dict[str, float] = {
     "LynxID2025": 0.58,
     "SalamanderID2025": 0.23,
     "SeaTurtleID2022": 0.38,
-    "TexasHornedLizards": 0.38,
+    "TexasHornedLizards": 0.29,
 }
 DISCOVERY_LINKAGE = "average"
 

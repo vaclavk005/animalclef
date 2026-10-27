@@ -192,7 +192,13 @@ class BaseExperiment(ABC):
 
         target = primary if primary.exists() else fallback
         if not target.exists():
-            raise FileNotFoundError(f"Missing test embeddings at {target}")
+            # Graceful fallback to megadescriptor if miewid file is not yet copied
+            legacy_fallback = EMBEDDINGS_DIR / species_dir / "original" / "test_megadescriptor.npz"
+            if selected_model == "miewid" and legacy_fallback.exists():
+                print(f"[warn] {target.name} not yet found. Temporarily using {legacy_fallback.name}.")
+                target = legacy_fallback
+            else:
+                raise FileNotFoundError(f"Missing test embeddings at {target}")
 
         data = np.load(target, allow_pickle=True)
         return data["embeddings"], data["image_ids"]
