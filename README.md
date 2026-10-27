@@ -29,7 +29,7 @@ animalclef/
 │   ├── lynx/                             # Eurasian lynx (original & cropped miewid & megadescriptor)
 │   ├── salamander/                       # Salamander (original & cropped megadescriptor)
 │   ├── seaturtle/                        # Sea turtle (original & cropped megadescriptor)
-│   └── horned_lizard/                    # Texas horned lizard (original & cropped test-only)
+│   └── horned_lizard/                    # Texas horned lizard (original test-only; no cropped)
 ├── experiments/
 │   ├── validator.py                      # Validation split, ARI eval, JSONL logger
 │   ├── exp01_baseline_dbscan.py          # Baseline DBSCAN (starter replication)

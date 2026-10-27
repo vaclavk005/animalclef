@@ -105,13 +105,17 @@ def resolve_embedding_path(
     model: str | None = None,
     crop_mode: str = "original",
 ) -> Path:
-    """Resolve path to embedding .npz file under the new structure or legacy fallback.
+    """Resolve path to embedding .npz file.
+
+    Path layout: embeddings/<species>/<crop_mode>/<split>_<model>.npz
+    Falls back to 'original' when requested crop_mode file is missing
+    (e.g. TexasHornedLizards has no cropped version).
 
     Args:
         dataset_name: Dataset identifier (e.g., 'LynxID2025').
         split: Dataset split ('train' or 'test').
         model: Backbone model ('miewid', 'megadescriptor', etc.). If None, selects default.
-        crop_mode: 'original' or 'cropped' (also accepts legacy 'uncropped').
+        crop_mode: 'original' or 'cropped'.
 
     Returns:
         Path to the resolved .npz file.
@@ -121,25 +125,19 @@ def resolve_embedding_path(
     """
     selected_model = model or DEFAULT_SPECIES_MODELS.get(dataset_name, "megadescriptor")
     species_dir = SPECIES_DIR_MAP.get(dataset_name, dataset_name.lower())
-    mode = "original" if crop_mode == "uncropped" else crop_mode
 
-    # 1. Check new hierarchy: embeddings/<species>/<crop_mode>/<split>_<model>.npz
-    new_path = EMBEDDINGS_DIR / species_dir / mode / f"{split}_{selected_model}.npz"
-    # Fallback for flat structure without crop subfolder (legacy lynx)
-    flat_path = EMBEDDINGS_DIR / species_dir / f"{split}_{selected_model}.npz"
-    # 2. Legacy fallback: embeddings/<split>/<dataset_name>_<split>.npz
-    legacy_path = EMBEDDINGS_DIR / split / f"{dataset_name}_{split}.npz"
+    primary = EMBEDDINGS_DIR / species_dir / crop_mode / f"{split}_{selected_model}.npz"
+    # Fallback to original when cropped version doesn't exist (e.g. TexasHornedLizards)
+    original_fallback = EMBEDDINGS_DIR / species_dir / "original" / f"{split}_{selected_model}.npz"
 
-    if new_path.exists():
-        return new_path
-    if flat_path.exists():
-        return flat_path
-    if legacy_path.exists():
-        return legacy_path
+    if primary.exists():
+        return primary
+    if original_fallback.exists():
+        return original_fallback
 
     raise FileNotFoundError(
         f"Embedding file not found for dataset '{dataset_name}' (split='{split}'). "
-        f"Checked new path: '{new_path}', flat path: '{flat_path}', and legacy path: '{legacy_path}'."
+        f"Checked: '{primary}' and '{original_fallback}'."
     )
 
 

@@ -79,13 +79,17 @@ def resolve_test_embedding_path(
     model: str | None = None,
     crop_mode: str = "original",
 ) -> Path:
-    """Resolve path to test embedding .npz file under new structure or legacy fallback.
+    """Resolve path to test embedding .npz file.
+
+    Path layout: embeddings/<species>/<crop_mode>/test_<model>.npz
+    Falls back to 'original' when requested crop_mode file is missing
+    (e.g. TexasHornedLizards has no cropped version).
 
     Args:
         dataset_name: Name of the dataset (e.g., 'LynxID2025').
         model: Backbone model name ('miewid', 'megadescriptor', etc.).
             Defaults to species default from DEFAULT_SPECIES_MODELS.
-        crop_mode: Crop mode ('original' or 'cropped', accepts legacy 'uncropped').
+        crop_mode: Crop mode ('original' or 'cropped').
 
     Returns:
         Path to resolved .npz file.
@@ -95,25 +99,19 @@ def resolve_test_embedding_path(
     """
     selected_model = model or DEFAULT_SPECIES_MODELS.get(dataset_name, "megadescriptor")
     species_dir = SPECIES_DIR_MAP.get(dataset_name, dataset_name.lower())
-    mode = "original" if crop_mode == "uncropped" else crop_mode
 
-    # 1. New structure: embeddings/<species>/<crop_mode>/test_<model>.npz
-    new_path = EMBEDDINGS_DIR / species_dir / mode / f"test_{selected_model}.npz"
-    # Fallback for flat structure without crop subfolder (legacy lynx)
-    flat_path = EMBEDDINGS_DIR / species_dir / f"test_{selected_model}.npz"
-    # 2. Legacy fallback: embeddings/test/<dataset_name>_test.npz
-    legacy_path = EMBEDDINGS_DIR / "test" / f"{dataset_name}_test.npz"
+    primary = EMBEDDINGS_DIR / species_dir / crop_mode / f"test_{selected_model}.npz"
+    # Fallback to original when cropped version doesn't exist (e.g. TexasHornedLizards)
+    original_fallback = EMBEDDINGS_DIR / species_dir / "original" / f"test_{selected_model}.npz"
 
-    if new_path.exists():
-        return new_path
-    if flat_path.exists():
-        return flat_path
-    if legacy_path.exists():
-        return legacy_path
+    if primary.exists():
+        return primary
+    if original_fallback.exists():
+        return original_fallback
 
     raise FileNotFoundError(
         f"Test embeddings not found for dataset '{dataset_name}'. "
-        f"Checked new path: '{new_path}', flat path: '{flat_path}', and legacy path: '{legacy_path}'."
+        f"Checked: '{primary}' and '{original_fallback}'."
     )
 
 
@@ -402,7 +400,7 @@ def main() -> None:
         "--crop-mode",
         type=str,
         default="original",
-        choices=["original", "cropped", "uncropped"],
+        choices=["original", "cropped"],
         help="Crop mode for test embeddings (default: original)",
     )
     args = parser.parse_args()
