@@ -26,10 +26,10 @@ animalclef/
 │   ├── competition_overview.md           # Species, setup, format, and metric details
 │   └── course_schedule.md                # Course milestones
 ├── embeddings/
-│   ├── lynx/                             # Eurasian lynx (train/test miewid & megadescriptor)
-│   ├── salamander/                       # Salamander (cropped & uncropped megadescriptor)
-│   ├── seaturtle/                        # Sea turtle (cropped & uncropped megadescriptor)
-│   └── horned_lizard/                    # Texas horned lizard (cropped & uncropped test-only)
+│   ├── lynx/                             # Eurasian lynx (original & cropped miewid & megadescriptor)
+│   ├── salamander/                       # Salamander (original & cropped megadescriptor)
+│   ├── seaturtle/                        # Sea turtle (original & cropped megadescriptor)
+│   └── horned_lizard/                    # Texas horned lizard (original & cropped test-only)
 ├── experiments/
 │   ├── validator.py                      # Validation split, ARI eval, JSONL logger
 │   ├── exp01_baseline_dbscan.py          # Baseline DBSCAN (starter replication)

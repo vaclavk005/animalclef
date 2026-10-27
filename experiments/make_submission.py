@@ -77,7 +77,7 @@ DEFAULT_AGGLOMERATIVE_PARAMS = {
 def resolve_test_embedding_path(
     dataset_name: str,
     model: str | None = None,
-    crop_mode: str = "uncropped",
+    crop_mode: str = "original",
 ) -> Path:
     """Resolve path to test embedding .npz file under new structure or legacy fallback.
 
@@ -85,7 +85,7 @@ def resolve_test_embedding_path(
         dataset_name: Name of the dataset (e.g., 'LynxID2025').
         model: Backbone model name ('miewid', 'megadescriptor', etc.).
             Defaults to species default from DEFAULT_SPECIES_MODELS.
-        crop_mode: Crop mode ('uncropped' or 'cropped').
+        crop_mode: Crop mode ('original' or 'cropped', accepts legacy 'uncropped').
 
     Returns:
         Path to resolved .npz file.
@@ -95,40 +95,39 @@ def resolve_test_embedding_path(
     """
     selected_model = model or DEFAULT_SPECIES_MODELS.get(dataset_name, "megadescriptor")
     species_dir = SPECIES_DIR_MAP.get(dataset_name, dataset_name.lower())
+    mode = "original" if crop_mode == "uncropped" else crop_mode
 
-    # 1. New structure:
-    #    - Lynx has no crop subfolder: embeddings/lynx/test_<model>.npz
-    #    - Others: embeddings/<species>/<crop_mode>/test_<model>.npz
-    if dataset_name == "LynxID2025":
-        new_path = EMBEDDINGS_DIR / species_dir / f"test_{selected_model}.npz"
-    else:
-        new_path = EMBEDDINGS_DIR / species_dir / crop_mode / f"test_{selected_model}.npz"
-
+    # 1. New structure: embeddings/<species>/<crop_mode>/test_<model>.npz
+    new_path = EMBEDDINGS_DIR / species_dir / mode / f"test_{selected_model}.npz"
+    # Fallback for flat structure without crop subfolder (legacy lynx)
+    flat_path = EMBEDDINGS_DIR / species_dir / f"test_{selected_model}.npz"
     # 2. Legacy fallback: embeddings/test/<dataset_name>_test.npz
     legacy_path = EMBEDDINGS_DIR / "test" / f"{dataset_name}_test.npz"
 
     if new_path.exists():
         return new_path
+    if flat_path.exists():
+        return flat_path
     if legacy_path.exists():
         return legacy_path
 
     raise FileNotFoundError(
         f"Test embeddings not found for dataset '{dataset_name}'. "
-        f"Checked new path: '{new_path}' and legacy path: '{legacy_path}'."
+        f"Checked new path: '{new_path}', flat path: '{flat_path}', and legacy path: '{legacy_path}'."
     )
 
 
 def load_test_embeddings(
     dataset_name: str,
     model: str | None = None,
-    crop_mode: str = "uncropped",
+    crop_mode: str = "original",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Load test embeddings and image IDs for a given dataset.
 
     Args:
         dataset_name: Name of the dataset (e.g., 'LynxID2025').
         model: Backbone model name. Defaults to species default.
-        crop_mode: Crop mode ('uncropped' or 'cropped'). Defaults to 'uncropped'.
+        crop_mode: Crop mode ('original' or 'cropped'). Defaults to 'original'.
 
     Returns:
         Tuple of (embeddings array, image_ids array).
@@ -282,7 +281,7 @@ def generate_submission(
     params: dict[str, float] | None = None,
     lizard_param: float | None = None,
     output_path: str | Path = "submission.csv",
-    crop_mode: str = "uncropped",
+    crop_mode: str = "original",
     models: dict[str, str] | None = None,
 ) -> pd.DataFrame:
     """Generate and validate a submission CSV file for AnimalCLEF 2026.
@@ -402,9 +401,9 @@ def main() -> None:
     parser.add_argument(
         "--crop-mode",
         type=str,
-        default="uncropped",
-        choices=["uncropped", "cropped"],
-        help="Crop mode for test embeddings (default: uncropped)",
+        default="original",
+        choices=["original", "cropped", "uncropped"],
+        help="Crop mode for test embeddings (default: original)",
     )
     args = parser.parse_args()
 

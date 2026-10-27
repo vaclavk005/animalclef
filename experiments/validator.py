@@ -103,7 +103,7 @@ def resolve_embedding_path(
     dataset_name: str,
     split: str = "train",
     model: str | None = None,
-    crop_mode: str = "uncropped",
+    crop_mode: str = "original",
 ) -> Path:
     """Resolve path to embedding .npz file under the new structure or legacy fallback.
 
@@ -111,7 +111,7 @@ def resolve_embedding_path(
         dataset_name: Dataset identifier (e.g., 'LynxID2025').
         split: Dataset split ('train' or 'test').
         model: Backbone model ('miewid', 'megadescriptor', etc.). If None, selects default.
-        crop_mode: 'uncropped' or 'cropped'.
+        crop_mode: 'original' or 'cropped' (also accepts legacy 'uncropped').
 
     Returns:
         Path to the resolved .npz file.
@@ -121,26 +121,25 @@ def resolve_embedding_path(
     """
     selected_model = model or DEFAULT_SPECIES_MODELS.get(dataset_name, "megadescriptor")
     species_dir = SPECIES_DIR_MAP.get(dataset_name, dataset_name.lower())
+    mode = "original" if crop_mode == "uncropped" else crop_mode
 
-    # 1. Check new hierarchy:
-    #    - Lynx has no crop subfolder: embeddings/lynx/<split>_<model>.npz
-    #    - Others: embeddings/<species>/<crop_mode>/<split>_<model>.npz
-    if dataset_name == "LynxID2025":
-        new_path = EMBEDDINGS_DIR / species_dir / f"{split}_{selected_model}.npz"
-    else:
-        new_path = EMBEDDINGS_DIR / species_dir / crop_mode / f"{split}_{selected_model}.npz"
-
+    # 1. Check new hierarchy: embeddings/<species>/<crop_mode>/<split>_<model>.npz
+    new_path = EMBEDDINGS_DIR / species_dir / mode / f"{split}_{selected_model}.npz"
+    # Fallback for flat structure without crop subfolder (legacy lynx)
+    flat_path = EMBEDDINGS_DIR / species_dir / f"{split}_{selected_model}.npz"
     # 2. Legacy fallback: embeddings/<split>/<dataset_name>_<split>.npz
     legacy_path = EMBEDDINGS_DIR / split / f"{dataset_name}_{split}.npz"
 
     if new_path.exists():
         return new_path
+    if flat_path.exists():
+        return flat_path
     if legacy_path.exists():
         return legacy_path
 
     raise FileNotFoundError(
         f"Embedding file not found for dataset '{dataset_name}' (split='{split}'). "
-        f"Checked new path: '{new_path}' and legacy path: '{legacy_path}'."
+        f"Checked new path: '{new_path}', flat path: '{flat_path}', and legacy path: '{legacy_path}'."
     )
 
 
@@ -148,7 +147,7 @@ def load_embeddings(
     dataset_name: str,
     split: str = "train",
     model: str | None = None,
-    crop_mode: str = "uncropped",
+    crop_mode: str = "original",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Load precomputed embeddings for a dataset.
 
@@ -156,7 +155,7 @@ def load_embeddings(
         dataset_name: Name of dataset (e.g., 'LynxID2025').
         split: Split name ('train' or 'test'). Defaults to 'train'.
         model: Backbone model name. Defaults to species default.
-        crop_mode: Crop mode ('uncropped' or 'cropped'). Defaults to 'uncropped'.
+        crop_mode: Crop mode ('original' or 'cropped'). Defaults to 'original'.
 
     Returns:
         Tuple of (embeddings, image_ids, labels).
@@ -296,7 +295,7 @@ def _filter_embeddings(
     dataset_name: str,
     image_ids: list[int],
     model: str | None = None,
-    crop_mode: str = "uncropped",
+    crop_mode: str = "original",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return (features, image_ids, labels) for a subset of images."""
     embeddings, all_ids, all_labels = load_embeddings(
@@ -310,7 +309,7 @@ def get_query_embeddings(
     dataset_name: str,
     split_info: dict[str, Any],
     model: str | None = None,
-    crop_mode: str = "uncropped",
+    crop_mode: str = "original",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return (features, image_ids, labels) for query images."""
     return _filter_embeddings(
@@ -322,7 +321,7 @@ def get_gallery_embeddings(
     dataset_name: str,
     split_info: dict[str, Any],
     model: str | None = None,
-    crop_mode: str = "uncropped",
+    crop_mode: str = "original",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return (features, image_ids, labels) for gallery images."""
     return _filter_embeddings(
