@@ -36,10 +36,14 @@ animalclef/
 │   ├── exp01_baseline_dbscan.py          # Baseline DBSCAN (starter replication)
 │   ├── exp02_tuned_dbscan.py             # DBSCAN with per-species plateau tuning
 │   ├── exp03_agglomerative.py            # Agglomerative clustering (linkage='average')
+│   ├── exp03_1_agglomerative.py          # Agglomerative fine-tuning (peak thresholds, _l2)
 │   ├── exp04_hdbscan.py                  # HDBSCAN with per-species tuning
 │   ├── exp05_lookup_discovery.py         # Two-phase Lookup + Discovery
 │   ├── exp06_margin_lookup.py            # Margin-aware Lookup + Discovery
-│   └── exp07_orientation_aware.py        # Orientation-constrained Re-ID
+│   ├── exp07_orientation_aware.py        # Orientation-constrained Re-ID
+│   └── exp07_1_orientation_aware.py      # Orientation-aware Re-ID (peak Exp03.1, _l2)
+├── scripts/
+│   └── normalize_embeddings.py           # Precompute unit L2 embeddings (*_l2.npz)
 ├── notebooks/
 │   ├── extract_train_embeddings_colab.ipynb # Feature extraction & ZIP exporter pipeline
 │   ├── test_agglomerative_analysis.ipynb    # Distance distributions, sweeps, 2D UMAP
@@ -85,6 +89,9 @@ Each experiment can be executed directly. Passing `--submission` will validate, 
 # Exp 03: Agglomerative Clustering (average linkage)
 .venv\Scripts\python.exe -m experiments.exp03_agglomerative
 
+# Exp 03.1: Agglomerative Clustering (fine-tuned peak thresholds, pre-normalized _l2)
+.venv\Scripts\python.exe -m experiments.exp03_1_agglomerative --submission
+
 # Exp 04: HDBSCAN with per-species tuning
 .venv\Scripts\python.exe -m experiments.exp04_hdbscan
 
@@ -96,19 +103,24 @@ Each experiment can be executed directly. Passing `--submission` will validate, 
 
 # Exp 07: Orientation-Aware Re-ID (Strict Orientation Lookup + Split Salamander Discovery)
 .venv\Scripts\python.exe -m experiments.exp07_orientation_aware --submission
+
+# Exp 07.1: Orientation-Aware Re-ID (Peak Exp03.1 Discovery + L2 Embeddings)
+.venv\Scripts\python.exe -m experiments.exp07_1_orientation_aware --submission
 ```
 
 ### Local Validation Leaderboard
 
-| Experiment | Method | ARI Lynx | ARI Salamander | ARI Turtle | **ARI Mean** | Submission |
-|:---|:---|---:|---:|---:|---:|:---|
-| `exp01_baseline_dbscan` | DBSCAN starter (eps 0.3/0.2/0.4) | 0.0399 | 0.1120 | 0.8374 | **0.3298** | `submission_exp01.csv` |
-| `exp02_tuned_dbscan` | DBSCAN (tuned plateau eps) | 0.1910 | 0.1069 | 0.8184 | **0.3721** | `submission_exp02.csv` |
-| `exp03_agglomerative` | Agglomerative (average linkage) | 0.2406 | 0.1175 | 0.8427 | **0.4003** | `submission_exp03.csv` |
-| `exp04_hdbscan` | HDBSCAN (tuned per species) | 0.2020 | 0.1141 | **0.8705** | **0.3955** | `submission_exp04.csv` |
-| `exp05_lookup_discovery` | Two-Phase (Lookup 1-NN + Discovery) | 0.2824 | 0.1209 | 0.8421 | **0.4152** | `submission_exp05.csv` |
-| `exp06_margin_lookup` | Two-Phase (Lookup Margin + Discovery) | **0.2918** | 0.1240 | 0.8421 | **0.4193** | `submission_exp06.csv` |
-| `exp07_orientation_aware` | Strict Orientation Lookup + Top/Right Discovery | 0.2871 | **0.1330** | 0.8425 | **0.4208** | `submission_exp07.csv` |
+| Experiment | Method | ARI Lynx | ARI Salamander | ARI Turtle | **ARI Mean** | Submission | Test ARI |
+|:---|:---|---:|---:|---:|---:|:---|:---|
+| `exp01_baseline_dbscan` | DBSCAN starter (eps 0.3/0.2/0.4) | 0.0399 | 0.1120 | 0.8374 | **0.3298** | `submission_exp01.csv` | 0.19401 |
+| `exp02_tuned_dbscan` | DBSCAN (tuned plateau eps) | 0.1910 | 0.1069 | 0.8184 | **0.3721** | `submission_exp02.csv` | — |
+| `exp03_agglomerative` | Agglomerative (average linkage) | 0.2406 | 0.1175 | 0.8427 | **0.4003** | `submission_exp03.csv` | 0.25676 |
+| `exp03_1_agglomerative` | Agglomerative fine-tuned (peak, `_l2`) | 0.2509 | 0.1250 | 0.8652 | **0.4137** | `submission_exp03_1.csv` | **0.31176** |
+| `exp04_hdbscan` | HDBSCAN (tuned per species) | 0.2020 | 0.1141 | **0.8705** | **0.3955** | `submission_exp04.csv` | — |
+| `exp05_lookup_discovery` | Two-Phase (Lookup 1-NN + Discovery) | 0.2824 | 0.1209 | 0.8421 | **0.4152** | `submission_exp05.csv` | — |
+| `exp06_margin_lookup` | Two-Phase (Lookup Margin + Discovery) | 0.2918 | 0.1240 | 0.8421 | **0.4193** | `submission_exp06.csv` | — |
+| `exp07_orientation_aware` | Strict Orientation Lookup + Top/Right Discovery | 0.2871 | 0.1330 | 0.8425 | **0.4208** | `submission_exp07.csv` | 0.25974 |
+| `exp07_1_orientation_aware` | Orientation Lookup + Peak Exp03.1 Discovery (`_l2`) | **0.3493** | **0.1340** | 0.8647 | **0.4494** | `submission_exp07_1.csv` | 0.29788 |
 
 ---
 
@@ -119,12 +131,14 @@ All experiments are self-contained and inherit from `BaseExperiment`. Submission
 ### Generating Submission with Full Validation
 Runs validation, tunes parameters, logs artifacts, and outputs verified submission:
 ```powershell
-.venv\Scripts\python.exe -m experiments.exp07_orientation_aware --submission
+.venv\Scripts\python.exe -m experiments.exp07_1_orientation_aware --submission
 ```
 
 ### Fast Generation from Cached Parameters
 Uses tuned parameters from `runs/<exp_id>/config.json` without re-running validation sweeps:
 ```powershell
+.venv\Scripts\python.exe -m experiments.exp07_1_orientation_aware --from-cache
+.venv\Scripts\python.exe -m experiments.exp03_1_agglomerative --from-cache
 .venv\Scripts\python.exe -m experiments.exp07_orientation_aware --from-cache
 .venv\Scripts\python.exe -m experiments.exp06_margin_lookup --from-cache
 .venv\Scripts\python.exe -m experiments.exp05_lookup_discovery --from-cache
@@ -133,11 +147,13 @@ Uses tuned parameters from `runs/<exp_id>/config.json` without re-running valida
 ### Validating Any Submission CSV
 Validate any submission file against competition requirements (regex format, 2,409 rows, 0 nulls):
 ```powershell
-.venv\Scripts\python.exe -m experiments.base submissions/submission_exp07.csv
+.venv\Scripts\python.exe -m experiments.base submissions/submission_exp07_1.csv
 ```
 
 ### Kaggle Leaderboard Progress
-- **Baseline starter**: `0.19401`
-- **Agglomerative default**: `0.20307`
-- **Agglomerative + tuned Lizard threshold (0.290)**: `0.25676` (+0.06275 over baseline)
+- **Exp 01 (`exp01_baseline_dbscan`)**: `0.19401` (DBSCAN starter baseline replication)
+- **Exp 03 (`exp03_agglomerative`)**: `0.25676` (Agglomerative average linkage, tuned Lizard threshold 0.290)
+- **Exp 07 (`exp07_orientation_aware`)**: `0.25974` (Orientation-constrained two-phase pipeline)
+- **Exp 07.1 (`exp07_1_orientation_aware`)**: `0.29788` (Orientation-aware with L2 embeddings & Exp 03.1 peak discovery)
+- **Exp 03.1 (`exp03_1_agglomerative`)**: `0.31176` (L2-normalized embeddings, peak threshold fine-tuning, +0.11775 over baseline)
 
