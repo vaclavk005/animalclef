@@ -20,3 +20,6 @@ val_split.json
 submission*.csv
 submissions/
 data/images/
+data/cropped/
+data/masked/
+
