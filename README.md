@@ -9,7 +9,7 @@ AnimalCLEF 2026 combines **Lookup + Discovery** across 4 animal species:
 - `LynxID2025` (*Lynx lynx*): Catalog available (Train + Test), *MiewID-MSv3* backbone.
 - `SalamanderID2025` (*Salamandra salamandra*): Catalog available (Train + Test), *MegaDescriptor-L-384* backbone.
 - `SeaTurtleID2022` (*Caretta caretta*): Catalog available (Train + Test), *MegaDescriptor-L-384* backbone.
-- `TexasHornedLizards` (*Phrynosoma cornutum*): **Discovery only** (Test only), *MegaDescriptor-L-384* backbone.
+- `TexasHornedLizards` (*Phrynosoma cornutum*): **Discovery only** (Test only), *MiewID-MSv3* backbone (with optional *MegaDescriptor-L-384*).
 
 Submissions are evaluated using the **Adjusted Rand Index (ARI)**.
 
@@ -21,15 +21,19 @@ Submissions are evaluated using the **Adjusted Rand Index (ARI)**.
 animalclef/
 ├── data/
 │   ├── metadata.csv                      # Full competition metadata
-│   └── sample_submission.csv             # Kaggle submission template (2,409 rows)
+│   ├── sample_submission.csv             # Kaggle submission template (2,409 rows)
+│   ├── images/                           # Original Kaggle images
+│   ├── cropped/                          # Exported tight / ROI crops (natural BG)
+│   └── masked/                           # Exported neutral grey (128,128,128) cutouts
 ├── docs/
 │   ├── competition_overview.md           # Species, setup, format, and metric details
-│   └── course_schedule.md                # Course milestones
+│   ├── course_schedule.md                # Course milestones
+│   └── project_progress.md               # Detailed experiment progression & findings
 ├── embeddings/
-│   ├── lynx/                             # Eurasian lynx (original & cropped miewid & megadescriptor)
-│   ├── salamander/                       # Salamander (original & cropped megadescriptor)
-│   ├── seaturtle/                        # Sea turtle (original & cropped megadescriptor)
-│   └── horned_lizard/                    # Texas horned lizard (original test-only; no cropped)
+│   ├── lynx/                             # Eurasian lynx (original, cropped & masked miewid & megadescriptor)
+│   ├── salamander/                       # Salamander (original, cropped & masked megadescriptor)
+│   ├── seaturtle/                        # Sea turtle (original megadescriptor)
+│   └── horned_lizard/                    # Texas horned lizard (original, cropped & masked miewid & megadescriptor)
 ├── experiments/
 │   ├── base.py                           # BaseExperiment ABC, formatting & validation
 │   ├── validator.py                      # Validation split, ARI eval, JSONL logger
@@ -37,17 +41,24 @@ animalclef/
 │   ├── exp02_tuned_dbscan.py             # DBSCAN with per-species plateau tuning
 │   ├── exp03_agglomerative.py            # Agglomerative clustering (linkage='average')
 │   ├── exp03_1_agglomerative.py          # Agglomerative fine-tuning (peak thresholds, _l2)
+│   ├── exp03_2_agglomerative.py          # Agglomerative fine-tuning (cropped _l2; original turtle)
+│   ├── exp03_3_agglomerative.py          # Agglomerative fine-tuning (masked _l2; original turtle)
 │   ├── exp04_hdbscan.py                  # HDBSCAN with per-species tuning
 │   ├── exp05_lookup_discovery.py         # Two-phase Lookup + Discovery
 │   ├── exp06_margin_lookup.py            # Margin-aware Lookup + Discovery
 │   ├── exp07_orientation_aware.py        # Orientation-constrained Re-ID
-│   └── exp07_1_orientation_aware.py      # Orientation-aware Re-ID (peak Exp03.1, _l2)
+│   ├── exp07_1_orientation_aware.py      # Orientation-aware Re-ID (peak Exp03.1, _l2)
+│   ├── exp07_2_orientation_aware.py      # Orientation-aware Re-ID (cropped _l2, Exp03.2 peak)
+│   └── exp07_3_orientation_aware.py      # Orientation-aware Re-ID (masked _l2, Exp03.3 peak)
 ├── scripts/
 │   └── normalize_embeddings.py           # Precompute unit L2 embeddings (*_l2.npz)
 ├── notebooks/
-│   ├── extract_train_embeddings_colab.ipynb # Feature extraction & ZIP exporter pipeline
-│   ├── test_agglomerative_analysis.ipynb    # Distance distributions, sweeps, 2D UMAP
-│   └── visualize_umap_embeddings.ipynb      # Exploratory UMAP embeddings analysis
+│   ├── lynx_cropping_colab.ipynb         # Lynx border-flood cropping & grey masking pipeline
+│   ├── sam2_salamanders_colab.ipynb      # SAM 2 salamander segmentation (yellow spot anchors)
+│   ├── sam2_horned_lizards_colab.ipynb   # SAM 2 horned lizard segmentation & ventral ROI
+│   ├── extract_train_embeddings_colab.ipynb # Legacy feature extraction & ZIP exporter
+│   ├── test_agglomerative_analysis.ipynb # Distance distributions, sweeps, 2D UMAP (per-species mode)
+│   └── visualize_umap_embeddings.ipynb   # Exploratory UMAP embeddings analysis
 ├── runs/                                 # Per-run artifacts (predictions, curves, config)
 ├── submissions/                          # Output submissions ready for Kaggle
 ├── experiments_summary.jsonl             # Central experiment leaderboard
@@ -92,6 +103,12 @@ Each experiment can be executed directly. Passing `--submission` will validate, 
 # Exp 03.1: Agglomerative Clustering (fine-tuned peak thresholds, pre-normalized _l2)
 .venv\Scripts\python.exe -m experiments.exp03_1_agglomerative --submission
 
+# Exp 03.2: Agglomerative Clustering (cropped _l2; original SeaTurtleID2022)
+.venv\Scripts\python.exe -m experiments.exp03_2_agglomerative --submission
+
+# Exp 03.3: Agglomerative Clustering (masked _l2; original SeaTurtleID2022)
+.venv\Scripts\python.exe -m experiments.exp03_3_agglomerative --submission
+
 # Exp 04: HDBSCAN with per-species tuning
 .venv\Scripts\python.exe -m experiments.exp04_hdbscan
 
@@ -106,6 +123,12 @@ Each experiment can be executed directly. Passing `--submission` will validate, 
 
 # Exp 07.1: Orientation-Aware Re-ID (Peak Exp03.1 Discovery + L2 Embeddings)
 .venv\Scripts\python.exe -m experiments.exp07_1_orientation_aware --submission
+
+# Exp 07.2: Orientation-Aware Re-ID (Cropped _l2 + Exp03.2 Peak Discovery)
+.venv\Scripts\python.exe -m experiments.exp07_2_orientation_aware --submission
+
+# Exp 07.3: Orientation-Aware Re-ID (Masked _l2 + Exp03.3 Peak Discovery)
+.venv\Scripts\python.exe -m experiments.exp07_3_orientation_aware --submission
 ```
 
 ### Local Validation Leaderboard
@@ -116,11 +139,15 @@ Each experiment can be executed directly. Passing `--submission` will validate, 
 | `exp02_tuned_dbscan` | DBSCAN (tuned plateau eps) | 0.1910 | 0.1069 | 0.8184 | **0.3721** | `submission_exp02.csv` | — |
 | `exp03_agglomerative` | Agglomerative (average linkage) | 0.2406 | 0.1175 | 0.8427 | **0.4003** | `submission_exp03.csv` | 0.25676 |
 | `exp03_1_agglomerative` | Agglomerative fine-tuned (peak, `_l2`) | 0.2509 | 0.1250 | 0.8652 | **0.4137** | `submission_exp03_1.csv` | **0.31176** |
+| `exp03_2_agglomerative` | Agglomerative peak (`cropped` `_l2`; orig turtle) | 0.3124 | 0.1246 | 0.8652 | **0.4341** | `submission_exp03_2.csv` | — |
+| `exp03_3_agglomerative` | Agglomerative peak (`masked` `_l2`; orig turtle) | 0.3221 | 0.1141 | 0.8652 | **0.4338** | `submission_exp03_3.csv` | — |
 | `exp04_hdbscan` | HDBSCAN (tuned per species) | 0.2020 | 0.1141 | **0.8705** | **0.3955** | `submission_exp04.csv` | — |
 | `exp05_lookup_discovery` | Two-Phase (Lookup 1-NN + Discovery) | 0.2824 | 0.1209 | 0.8421 | **0.4152** | `submission_exp05.csv` | — |
 | `exp06_margin_lookup` | Two-Phase (Lookup Margin + Discovery) | 0.2918 | 0.1240 | 0.8421 | **0.4193** | `submission_exp06.csv` | — |
 | `exp07_orientation_aware` | Strict Orientation Lookup + Top/Right Discovery | 0.2871 | 0.1330 | 0.8425 | **0.4208** | `submission_exp07.csv` | 0.25974 |
-| `exp07_1_orientation_aware` | Orientation Lookup + Peak Exp03.1 Discovery (`_l2`) | **0.3493** | **0.1340** | 0.8647 | **0.4494** | `submission_exp07_1.csv` | 0.29788 |
+| `exp07_1_orientation_aware` | Orientation Lookup + Peak Exp03.1 (`_l2`) | 0.3493 | 0.1340 | 0.8647 | **0.4494** | `submission_exp07_1.csv` | 0.29788 |
+| `exp07_2_orientation_aware` | Orientation Lookup + Peak Exp03.2 (`cropped` `_l2`) | **0.3603** | **0.1347** | 0.8647 | **0.4532** | `submission_exp07_2.csv` | — |
+| `exp07_3_orientation_aware` | Orientation Lookup + Peak Exp03.3 (`masked` `_l2`) | 0.3520 | 0.1066 | 0.8647 | **0.4411** | `submission_exp07_3.csv` | — |
 
 ---
 
@@ -131,23 +158,24 @@ All experiments are self-contained and inherit from `BaseExperiment`. Submission
 ### Generating Submission with Full Validation
 Runs validation, tunes parameters, logs artifacts, and outputs verified submission:
 ```powershell
-.venv\Scripts\python.exe -m experiments.exp07_1_orientation_aware --submission
+.venv\Scripts\python.exe -m experiments.exp07_2_orientation_aware --submission
 ```
 
 ### Fast Generation from Cached Parameters
 Uses tuned parameters from `runs/<exp_id>/config.json` without re-running validation sweeps:
 ```powershell
+.venv\Scripts\python.exe -m experiments.exp07_2_orientation_aware --from-cache
+.venv\Scripts\python.exe -m experiments.exp07_3_orientation_aware --from-cache
+.venv\Scripts\python.exe -m experiments.exp03_2_agglomerative --from-cache
+.venv\Scripts\python.exe -m experiments.exp03_3_agglomerative --from-cache
 .venv\Scripts\python.exe -m experiments.exp07_1_orientation_aware --from-cache
 .venv\Scripts\python.exe -m experiments.exp03_1_agglomerative --from-cache
-.venv\Scripts\python.exe -m experiments.exp07_orientation_aware --from-cache
-.venv\Scripts\python.exe -m experiments.exp06_margin_lookup --from-cache
-.venv\Scripts\python.exe -m experiments.exp05_lookup_discovery --from-cache
 ```
 
 ### Validating Any Submission CSV
 Validate any submission file against competition requirements (regex format, 2,409 rows, 0 nulls):
 ```powershell
-.venv\Scripts\python.exe -m experiments.base submissions/submission_exp07_1.csv
+.venv\Scripts\python.exe -m experiments.base submissions/submission_exp07_2.csv
 ```
 
 ### Kaggle Leaderboard Progress
