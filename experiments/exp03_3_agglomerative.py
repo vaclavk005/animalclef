@@ -1,12 +1,13 @@
 """Experiment 03.3: Agglomerative Clustering with Masked *_l2 Embeddings.
 
 Runs the exact same validation grid sweep, linkage selection, and peak threshold
-inference as Experiment 03.1 / 03.2, but switches to grey-masked pre-normalized
-L2 embeddings (keeping SeaTurtleID2022 on original since turtles were not masked):
+inference as Experiment 03.1 / 03.2, using grey-masked pre-normalized L2
+embeddings for Lynx and Salamander while keeping SeaTurtleID2022 and
+TexasHornedLizards on original embeddings (with threshold 0.29 for lizards):
 - LynxID2025: masked (`miewid_l2`)
 - SalamanderID2025: masked (`megadescriptor_l2`)
 - SeaTurtleID2022: original (`megadescriptor_l2`)
-- TexasHornedLizards: masked (`miewid_l2`)
+- TexasHornedLizards: original (`miewid_l2`, threshold=0.29)
 
 CLI usage:
     python -m experiments.exp03_3_agglomerative [--submission] [--from-cache]
@@ -24,7 +25,7 @@ CROP_MODE_PER_SPECIES: dict[str, str] = {
     "LynxID2025": "masked",
     "SalamanderID2025": "masked",
     "SeaTurtleID2022": "original",
-    "TexasHornedLizards": "masked",
+    "TexasHornedLizards": "original",
 }
 
 
@@ -39,12 +40,14 @@ class Experiment03_3(Experiment03_2):
     exp_id = "exp03_3_agglomerative"
     method_name = "AgglomerativeClustering (peak threshold, masked _l2 embeddings)"
     features_description = (
-        "MegaDescriptor-L-384 / MiewID-MSv3 (masked _l2; original SeaTurtleID2022)"
+        "MegaDescriptor-L-384 / MiewID-MSv3 "
+        "(masked _l2; original SeaTurtleID2022 & TexasHornedLizards)"
     )
     crop_mode_per_species: dict[str, str] = dict(CROP_MODE_PER_SPECIES)
     run_notes: str = (
         "AgglomerativeClustering with masked *_l2 embeddings "
-        "(SeaTurtleID2022 uses original), peak threshold selection"
+        "(SeaTurtleID2022 and TexasHornedLizards use original, lizard thresh=0.29), "
+        "peak threshold selection"
     )
 
     @property
