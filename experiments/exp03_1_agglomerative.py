@@ -53,11 +53,17 @@ class Experiment03_1(BaseExperiment):
     exp_id = "exp03_1_agglomerative"
     method_name = "AgglomerativeClustering (peak threshold, _l2 embeddings)"
     features_description = "MegaDescriptor-L-384 / MiewID-MSv3 (_l2)"
+    default_crop_mode: str = "original"
+    crop_mode_per_species: dict[str, str] = {}
 
     @property
     def short_exp_id(self) -> str:
         """Returns canonical short experiment ID for file naming."""
         return "exp03_1"
+
+    def get_crop_mode(self, dataset_name: str) -> str:
+        """Return configured embedding crop mode for a dataset."""
+        return self.crop_mode_per_species.get(dataset_name, self.default_crop_mode)
 
     def run_validation(
         self,
@@ -70,7 +76,10 @@ class Experiment03_1(BaseExperiment):
 
         for dataset_name in DATASETS_WITH_LABELS:
             l2_model = SPECIES_L2_MODELS.get(dataset_name, "megadescriptor_l2")
-            features, img_ids, true_labels = self.get_query(dataset_name, model=l2_model)
+            crop_mode = self.get_crop_mode(dataset_name)
+            features, img_ids, true_labels = self.get_query(
+                dataset_name, model=l2_model, crop_mode=crop_mode
+            )
 
             # Cosine distance on pre-normalized L2 embeddings
             sim_matrix = features @ features.T
@@ -139,7 +148,7 @@ class Experiment03_1(BaseExperiment):
             final_labels = model.fit_predict(dist_matrix)
 
             print(
-                f"  {dataset_name}: "
+                f"  {dataset_name} [{crop_mode}]: "
                 f"linkage={best_linkage}, "
                 f"peak_thresh={chosen_thresh:.3f} (ARI={best_raw_ari:.4f}), "
                 f"stable_thresh={best_stable_thresh:.3f} (ARI={best_stable_ari:.4f})"
@@ -189,8 +198,9 @@ class Experiment03_1(BaseExperiment):
 
         for dataset_name in TEST_DATASETS:
             l2_model = SPECIES_L2_MODELS.get(dataset_name, "megadescriptor_l2")
+            crop_mode = self.get_crop_mode(dataset_name)
             test_features, test_img_ids = self.load_test_features(
-                dataset_name, model=l2_model
+                dataset_name, model=l2_model, crop_mode=crop_mode
             )
 
             sim_matrix = test_features @ test_features.T
@@ -210,7 +220,7 @@ class Experiment03_1(BaseExperiment):
             labels = model.fit_predict(dist_matrix)
 
             print(
-                f"  {dataset_name:20s}: {len(test_img_ids)} test images -> "
+                f"  {dataset_name:20s} [{crop_mode:8s}]: {len(test_img_ids)} test images -> "
                 f"{len(np.unique(labels))} clusters (thresh={thresh:.3f})"
             )
             formatted = [f"cluster_{dataset_name}_{lbl}" for lbl in labels]

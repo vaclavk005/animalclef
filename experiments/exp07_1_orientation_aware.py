@@ -68,10 +68,15 @@ DEFAULT_DISCOVERY_LINKAGES: dict[str, str] = {
 }
 
 
-def load_exp03_1_peak_configs() -> tuple[dict[str, Any], dict[str, str]]:
-    """Loads peak threshold and linkage configurations from exp03_1 run artifacts."""
-    config_path = RUNS_DIR / "exp03_1_agglomerative" / "config.json"
-    disc_threshs = dict(DEFAULT_DISCOVERY_THRESHOLDS)
+def load_exp03_1_peak_configs(
+    source_exp_id: str = "exp03_1_agglomerative",
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Loads peak threshold and linkage configurations from an exp03 run artifact."""
+    config_path = RUNS_DIR / source_exp_id / "config.json"
+    disc_threshs = {
+        k: (dict(v) if isinstance(v, dict) else v)
+        for k, v in DEFAULT_DISCOVERY_THRESHOLDS.items()
+    }
     disc_linkages = dict(DEFAULT_DISCOVERY_LINKAGES)
 
     if config_path.exists():
@@ -245,21 +250,33 @@ class Experiment07_1(BaseExperiment):
     exp_id = EXP_ID
     method_name = "Orientation-Aware Two-Phase (Peak Exp03.1, _l2)"
     features_description = "MegaDescriptor-L-384 / MiewID-MSv3 (_l2)"
+    default_crop_mode: str = "original"
+    crop_mode_per_species: dict[str, str] = {}
+    discovery_source_exp_id: str = "exp03_1_agglomerative"
+    run_header: str = "AnimalCLEF 2026 — Experiment 07.1: Orientation-Aware Re-ID (Peak Exp03.1, _l2)"
+    run_notes: str = (
+        "Orientation-aware two-phase pipeline using pre-normalized *_l2 embeddings and "
+        "peak discovery thresholds from exp03_1. Cross-orientation matching is masked in Lookup."
+    )
 
     @property
     def short_exp_id(self) -> str:
         """Returns canonical short experiment ID for file naming."""
         return "exp07_1"
 
+    def get_crop_mode(self, dataset_name: str) -> str:
+        """Return configured embedding crop mode for a dataset."""
+        return self.crop_mode_per_species.get(dataset_name, self.default_crop_mode)
+
     def run_validation(
         self,
     ) -> tuple[dict[int, str], dict[str, float], dict[str, Any], str]:
         """Runs validation grid sweep over tau and delta with peak discovery thresholds."""
         print("=" * 75)
-        print("AnimalCLEF 2026 — Experiment 07.1: Orientation-Aware Re-ID (Peak Exp03.1, _l2)")
+        print(self.run_header)
         print("=" * 75)
 
-        disc_thresholds, disc_linkages = load_exp03_1_peak_configs()
+        disc_thresholds, disc_linkages = load_exp03_1_peak_configs(self.discovery_source_exp_id)
         print(f"Discovery thresholds : {disc_thresholds}")
         print(f"Discovery linkages   : {disc_linkages}")
 
@@ -269,10 +286,15 @@ class Experiment07_1(BaseExperiment):
         grid_results: dict[str, list[dict[str, Any]]] = {}
 
         for dataset_name in DATASETS_WITH_LABELS:
-            print(f"\n--- Tuning {dataset_name} ---")
+            crop_mode = self.get_crop_mode(dataset_name)
+            print(f"\n--- Tuning {dataset_name} [{crop_mode}] ---")
             l2_model = SPECIES_L2_MODELS.get(dataset_name, "megadescriptor_l2")
-            g_emb, g_ids, g_lbls = self.get_gallery(dataset_name, model=l2_model)
-            q_emb, q_ids, q_lbls = self.get_query(dataset_name, model=l2_model)
+            g_emb, g_ids, g_lbls = self.get_gallery(
+                dataset_name, model=l2_model, crop_mode=crop_mode
+            )
+            q_emb, q_ids, q_lbls = self.get_query(
+                dataset_name, model=l2_model, crop_mode=crop_mode
+            )
 
             disc_thresh = disc_thresholds[dataset_name]
             disc_link = disc_linkages.get(dataset_name, "average")
@@ -382,10 +404,6 @@ class Experiment07_1(BaseExperiment):
             "species_stats": stats_per_species,
             "embeddings_source": "precomputed *_l2.npz",
         }
-        notes = (
-            "Orientation-aware two-phase pipeline using pre-normalized *_l2 embeddings and "
-            "peak discovery thresholds from exp03_1. Cross-orientation matching is masked in Lookup."
-        )
 
         print("\n" + "=" * 75)
         print(f"EXPERIMENT SUMMARY: {self.exp_id}")
@@ -393,7 +411,7 @@ class Experiment07_1(BaseExperiment):
         print(f"Tuned (tau, delta) per species: {best_configs}")
         print("=" * 75 + "\n")
 
-        return predictions, scores, params, notes
+        return predictions, scores, params, self.run_notes
 
     def predict_test(
         self,
@@ -408,8 +426,9 @@ class Experiment07_1(BaseExperiment):
 
         for dataset_name in TEST_DATASETS:
             l2_model = SPECIES_L2_MODELS.get(dataset_name, "megadescriptor_l2")
+            crop_mode = self.get_crop_mode(dataset_name)
             test_features, test_img_ids = self.load_test_features(
-                dataset_name, model=l2_model
+                dataset_name, model=l2_model, crop_mode=crop_mode
             )
             test_orients = (
                 self.meta_indexed.loc[test_img_ids, "orientation"].values
@@ -421,7 +440,7 @@ class Experiment07_1(BaseExperiment):
 
             if dataset_name in DATASETS_WITH_LABELS:
                 train_features, train_img_ids, train_labels = self.load_train_features(
-                    dataset_name, model=l2_model
+                    dataset_name, model=l2_model, crop_mode=crop_mode
                 )
                 train_orients = self.meta_indexed.loc[train_img_ids, "orientation"].values
 
@@ -455,7 +474,7 @@ class Experiment07_1(BaseExperiment):
                     disc_linkage=disc_link,
                 )
                 print(
-                    f"  {dataset_name:20s}: {len(test_img_ids)} test images (model='{l2_model}') -> "
+                    f"  {dataset_name:20s}: {len(test_img_ids)} test images (mode='{crop_mode}', model='{l2_model}') -> "
                     f"{np.sum(mask)} lookup matches (tau={tau:.2f}, delta={delta:.3f}), "
                     f"{len(test_img_ids) - np.sum(mask)} to discovery ({disc_link})"
                 )
@@ -474,7 +493,7 @@ class Experiment07_1(BaseExperiment):
                 disc_labels = model.fit_predict(dist_test)
                 preds = [f"disc_{dataset_name}_{d}" for d in disc_labels]
                 print(
-                    f"  {dataset_name:20s}: {len(test_img_ids)} test images (model='{l2_model}') -> "
+                    f"  {dataset_name:20s}: {len(test_img_ids)} test images (mode='{crop_mode}', model='{l2_model}') -> "
                     f"100% discovery ({len(np.unique(disc_labels))} clusters, linkage='{disc_link}', thresh={disc_th:.3f})"
                 )
 

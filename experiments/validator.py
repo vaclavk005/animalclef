@@ -141,6 +141,36 @@ def resolve_embedding_path(
     )
 
 
+def verify_configured_embeddings(
+    datasets: list[str],
+    crop_mode_per_species: dict[str, str],
+    model_per_species: dict[str, str],
+) -> None:
+    """Verify primary embedding files exist for every species and split without fallback.
+
+    Args:
+        datasets: Dataset names to verify.
+        crop_mode_per_species: Mapping of dataset name -> expected crop mode.
+        model_per_species: Mapping of dataset name -> model name.
+
+    Raises:
+        FileNotFoundError: If any primary embedding file is missing.
+    """
+    for dataset_name in datasets:
+        crop_mode = crop_mode_per_species.get(dataset_name, "original")
+        model_name = model_per_species.get(
+            dataset_name, DEFAULT_SPECIES_MODELS.get(dataset_name, "megadescriptor")
+        )
+        species_dir = SPECIES_DIR_MAP.get(dataset_name, dataset_name.lower())
+        splits = ["train", "test"] if dataset_name in DATASETS_WITH_LABELS else ["test"]
+        for split in splits:
+            expected_path = EMBEDDINGS_DIR / species_dir / crop_mode / f"{split}_{model_name}.npz"
+            if not expected_path.exists():
+                raise FileNotFoundError(
+                    f"Missing required {crop_mode} embedding for {dataset_name}: {expected_path}"
+                )
+
+
 def load_embeddings(
     dataset_name: str,
     split: str = "train",
