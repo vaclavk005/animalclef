@@ -453,22 +453,3 @@ if __name__ == "__main__":
     main()
 
 
-# ---------------------------------------------------------------------------
-# Standalone CLI for Submission Validation
-# ---------------------------------------------------------------------------
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Validate an AnimalCLEF submission CSV file.")
-    parser.add_argument(
-        "submission_file",
-        type=str,
-        help="Path to CSV submission file to validate",
-    )
-    args = parser.parse_args()
-    validate_submission_file(args.submission_file)
-
-
-if __name__ == "__main__":
-    main()
-
