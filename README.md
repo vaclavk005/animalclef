@@ -28,6 +28,7 @@ animalclef/
 ├── docs/
 │   ├── competition_overview.md           # Species, setup, format, and metric details
 │   ├── course_schedule.md                # Course milestones
+│   ├── master_colab_pipeline.md          # Master all-in-one Colab pipeline documentation
 │   └── project_progress.md               # Detailed experiment progression & findings
 ├── embeddings/
 │   ├── lynx/                             # Eurasian lynx (original, cropped & masked miewid & megadescriptor)
@@ -53,6 +54,7 @@ animalclef/
 ├── scripts/
 │   └── normalize_embeddings.py           # Precompute unit L2 embeddings (*_l2.npz)
 ├── notebooks/
+│   ├── animalclef_master_colab.ipynb     # Master all-in-one Colab pipeline (preprocessing, GPU extraction, solvers, export)
 │   ├── lynx_cropping_colab.ipynb         # Lynx border-flood cropping & grey masking pipeline
 │   ├── sam2_salamanders_colab.ipynb      # SAM 2 salamander segmentation (yellow spot anchors)
 │   ├── sam2_horned_lizards_colab.ipynb   # SAM 2 horned lizard segmentation & ventral ROI
