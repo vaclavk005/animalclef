@@ -29,6 +29,7 @@ animalclef/
 │   ├── competition_overview.md           # Species, setup, format, and metric details
 │   ├── course_schedule.md                # Course milestones
 │   ├── master_colab_pipeline.md          # Master all-in-one Colab pipeline documentation
+│   ├── master_submissions.md             # Master Colab submission log & Kaggle LB scores
 │   └── project_progress.md               # Detailed experiment progression & findings
 ├── embeddings/
 │   ├── lynx/                             # Eurasian lynx (original, cropped & masked miewid & megadescriptor)
