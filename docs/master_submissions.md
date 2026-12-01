@@ -11,10 +11,26 @@ Submission tracking for [`notebooks/animalclef_master_colab.ipynb`](../notebooks
 | **v1 (Baseline Master)** | 2026-11-27 | **0.28345** | **0.4902** | 0.3536 | 0.2531 | 0.8638 | 1,027 | Initial end-to-end master Colab baseline (`MAX_INPUT_SIDE=1024`, `MiewID-MSv3` for Lynx/Sal/Lizard, `MegaDescriptor-L-384` for Turtle) |
 | **v2 (Lizard WildFusion + Lynx Updates)** | 2026-11-28 | **0.35403** | — | ~0.354–0.360 | 0.2531 | 0.8638 | — | Added `solve_lizard_wildfusion` (`MiewID` + `DISK`/`LightGlue`, target `205–220` clusters); updated Lynx (`LYNX_USE_ORIENTATION_MASK=False`, widened grids, `solve_lynx_wildfusion` Platt calibration) |
 | **v3 (Salamander WildFusion Ensemble)** | 2026-11-29 | **0.41796** | — | ~0.354–0.360 | **0.4467** | 0.8638 | — | Salamander WildFusion progression: `DISK` (`0.41278` Kaggle / `0.4104` Val) → `SuperPoint` (`0.4248` Val) → `solve_salamander_wildfusion_ensemble` (`0.40 DISK + 0.60 SuperPoint`, `0.4467` Val / `0.41796` Kaggle) + `SeaTurtle` two-stage/square-pad & detailed cluster stats |
+| **v4 (Lynx WildFusion Boost)** | 2026-12-01 | **0.44057** | — | **0.3869** | **0.4467** | 0.8638 | — | `solve_lynx_wildfusion_boost`: `MiewID-MSv3` + `vflip` TTA (`0.05`), `use_bridge_mask=False`, positive-only `LightGlue` boost (`SuperPoint`, `lg_weight=1.5`, `tau=0.63`, `delta=0.01`, `disc_th=0.63`, `average` linkage, `shortlist_k=60`) |
 
 ---
 
 ## Detailed Run Notes
+
+### v4 — Lynx WildFusion Positive-Boost (`0.44057` Kaggle Test ARI)
+- **Date:** 2026-12-01
+- **Score Delta:** **`+0.02261`** vs. v3 (`0.41796` → **`0.44057`**), **`+0.15712`** vs. v1 (`0.28345` → **`0.44057`**)
+- **Configuration & Changes:**
+  - **`LynxID2025` (`solve_lynx_wildfusion_boost`):**
+    - Disabled cross-orientation blocking (`use_bridge_mask=False`; blocking `left` vs. `right` degraded Val ARI by `-0.064`).
+    - Added `vflip` TTA (`tta_weight=0.05`, baseline `lg_w=0.00` Val ARI `0.3641`) and positive-only Platt-calibrated `LightGlue` boost (`cal_m + lg_weight * max(0, cal_l - 0.5)`).
+    - Evaluated single local extractors independently over `shortlist_k=60` (`k=512`, `erode=2`): `DISK` (`313,366` cached pairs, best Val ARI `0.3858` at `lg_weight=1.0`) vs. `SuperPoint` (`234,265` cached pairs, best Val ARI **`0.3869`** at `lg_weight=1.5`); naive `disk+sp` averaging (`0.3777`) was dropped.
+    - Selected **`SuperPoint`** (`lg_weight=1.5`, `tau=0.63`, `delta=0.01`, `disc_th=0.63`, `linkage="average"`), lifting Lynx **Val ARI** to **`0.3869`** and **Kaggle Test ARI** to **`0.44057`**.
+- **Observations & Next Hypotheses:**
+  1. **Krok 1:** Revisit `platt_lg` hard-negative calibration (`1:5`–`1:15` ratio) together with `boost_offset` tuning (`[0.50, 0.65, 0.75, 0.85]`) — note that `1:5`+ with a fixed `0.50` offset suppressed all boosts (`cal_l <= 0.50`), so `boost_offset` must be lowered or tuned alongside the prior.
+  2. **Krok 2:** Apply `K-Reciprocal Re-Ranking` (Zhong et al.) over the boosted similarity matrix.
+  3. **Krok 3:** Unified `Gallery + Query` graph clustering with Leiden (`CPMVertexPartition`, dual-threshold `core_th` / `expand_th` with `min_shared >= 2`).
+  4. **Krok 4:** Pairwise `LightGBM` classifier (`GroupKFold` by identity) + unified Leiden graph.
 
 ### v3 — Salamander WildFusion & DISK+SuperPoint Ensemble (`0.41796` Kaggle Test ARI)
 - **Date:** 2026-11-29
