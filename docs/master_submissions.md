@@ -12,10 +12,24 @@ Submission tracking for [`notebooks/animalclef_master_colab.ipynb`](../notebooks
 | **v2 (Lizard WildFusion + Lynx Updates)** | 2026-11-28 | **0.35403** | — | ~0.354–0.360 | 0.2531 | 0.8638 | — | Added `solve_lizard_wildfusion` (`MiewID` + `DISK`/`LightGlue`, target `205–220` clusters); updated Lynx (`LYNX_USE_ORIENTATION_MASK=False`, widened grids, `solve_lynx_wildfusion` Platt calibration) |
 | **v3 (Salamander WildFusion Ensemble)** | 2026-11-29 | **0.41796** | — | ~0.354–0.360 | **0.4467** | 0.8638 | — | Salamander WildFusion progression: `DISK` (`0.41278` Kaggle / `0.4104` Val) → `SuperPoint` (`0.4248` Val) → `solve_salamander_wildfusion_ensemble` (`0.40 DISK + 0.60 SuperPoint`, `0.4467` Val / `0.41796` Kaggle) + `SeaTurtle` two-stage/square-pad & detailed cluster stats |
 | **v4 (Lynx WildFusion Boost)** | 2026-12-01 | **0.44057** | — | **0.3869** | **0.4467** | 0.8638 | — | `solve_lynx_wildfusion_boost`: `MiewID-MSv3` + `vflip` TTA (`0.05`), `use_bridge_mask=False`, positive-only `LightGlue` boost (`SuperPoint`, `lg_weight=1.5`, `tau=0.63`, `delta=0.01`, `disc_th=0.63`, `average` linkage, `shortlist_k=60`) |
+| **v5 (Lynx K-Reciprocal Re-Ranking)** | 2026-12-03 | **0.45761** | — | **0.4379** | **0.4467** | 0.8638 | — | `solve_lynx_rerank`: Zhong et al. `k-reciprocal` re-ranking over unified `(Gallery + Query)` boosted matrix (`SuperPoint`, `lg_weight=1.5`, `k1=10`, `k2=3`, `lambda=0.80`, `tau=0.47`, `delta=0.01`, `disc_th=0.80`, `average` linkage) |
 
 ---
 
 ## Detailed Run Notes
+
+### v5 — Lynx K-Reciprocal Re-Ranking (`0.45761` Kaggle Test ARI)
+- **Date:** 2026-12-03
+- **Score Delta:** **`+0.01704`** vs. v4 (`0.44057` → **`0.45761`**), **`+0.17416`** vs. v1 (`0.28345` → **`0.45761`**)
+- **Configuration & Changes:**
+  - **`LynxID2025` (`solve_lynx_rerank`):**
+    - Built the unified `(Gallery + Query)` positive-boosted similarity matrix (`MiewID-MSv3` + `vflip` TTA `0.05` + `1:1` Platt-calibrated `LightGlue` boost over `shortlist_k=60`) and applied Zhong et al. `k-reciprocal` re-ranking (`k1_k2_grid=((6,2), (10,3), (15,4), (20,6))`, `lambda_grid=(0.2, 0.4, 0.6, 0.8)`).
+    - **`DISK` (`lg_weight=1.0`, `362,604` cached pairs):** reached **`0.4052` Val ARI** (`k1=15, k2=4, lambda=0.80, tau=0.47, delta=0.0, disc_th=0.83`).
+    - **`SuperPoint` (`lg_weight=1.5`, `292,022` cached pairs):** reached **`0.4379` Val ARI** (`k1=10, k2=3, lambda=0.80, tau=0.47, delta=0.01, disc_th=0.80, linkage="average"`), lifting **Kaggle Test ARI** to **`0.45761`**.
+- **Observations & Next Hypotheses:**
+  - Smaller `k1` (`10`) with `lambda=0.80` works best for `LynxID2025` because many individuals only have a few images per flank, so larger `k1` (`20`) pulls in unrelated neighbors.
+  - Note: `+0.0510` Val ARI on Lynx translates to `+0.01704` on overall Kaggle Test ARI because `LynxID2025` is 1 of 4 evaluated species.
+  - Next candidates: `α-QE` / `MegaDescriptor-L-384` blend or soft `left–right` orientation prior before re-ranking, or applying small-`k1` `k-reciprocal` re-ranking to `TexasHornedLizards` / per-orientation `SalamanderID2025`.
 
 ### v4 — Lynx WildFusion Positive-Boost (`0.44057` Kaggle Test ARI)
 - **Date:** 2026-12-01
@@ -27,7 +41,7 @@ Submission tracking for [`notebooks/animalclef_master_colab.ipynb`](../notebooks
     - Evaluated single local extractors independently over `shortlist_k=60` (`k=512`, `erode=2`): `DISK` (`313,366` cached pairs, best Val ARI `0.3858` at `lg_weight=1.0`) vs. `SuperPoint` (`234,265` cached pairs, best Val ARI **`0.3869`** at `lg_weight=1.5`); naive `disk+sp` averaging (`0.3777`) was dropped.
     - Selected **`SuperPoint`** (`lg_weight=1.5`, `tau=0.63`, `delta=0.01`, `disc_th=0.63`, `linkage="average"`), lifting Lynx **Val ARI** to **`0.3869`** and **Kaggle Test ARI** to **`0.44057`**.
 - **Observations & Next Hypotheses:**
-  1. **Krok 1:** Revisit `platt_lg` hard-negative calibration (`1:5`–`1:15` ratio) together with `boost_offset` tuning (`[0.50, 0.65, 0.75, 0.85]`) — note that `1:5`+ with a fixed `0.50` offset suppressed all boosts (`cal_l <= 0.50`), so `boost_offset` must be lowered or tuned alongside the prior.
+  1. **Calibration & weights note:** Further tuning of the `platt_lg` hard-negative ratio, `boost_offset`, and `lg_weight` can improve Val ARI (e.g., `DISK` at `1:3` ratio, `boost_offset=0.30`, `lg_weight=3.50` reached `0.3931` Val ARI, whereas `1:5`/`1:10` with `0.50` offset suppressed all boosts); kept the simpler `1:1` / `0.50` baseline in code rather than over-tuning coupled hyperparameters.
   2. **Krok 2:** Apply `K-Reciprocal Re-Ranking` (Zhong et al.) over the boosted similarity matrix.
   3. **Krok 3:** Unified `Gallery + Query` graph clustering with Leiden (`CPMVertexPartition`, dual-threshold `core_th` / `expand_th` with `min_shared >= 2`).
   4. **Krok 4:** Pairwise `LightGBM` classifier (`GroupKFold` by identity) + unified Leiden graph.
