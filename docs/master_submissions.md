@@ -15,8 +15,9 @@ Submission tracking for [`notebooks/animalclef_master_colab.ipynb`](../notebooks
 | **v5 (Lynx K-Reciprocal Re-Ranking)** | 2026-12-03 | **0.45761** | — | **0.4379** | **0.4467** | 0.8638 | — | `solve_lynx_rerank`: Zhong et al. `k-reciprocal` re-ranking over unified `(Gallery + Query)` boosted matrix (`SuperPoint`, `lg_weight=1.5`, `k1=10`, `k2=3`, `lambda=0.80`, `tau=0.47`, `delta=0.01`, `disc_th=0.80`, `average` linkage) |
 | **v6 (SeaTurtle WildFusion Boost)** | 2026-12-05 | **0.48218** | **0.5990** | **0.4379** | **0.4467** | **0.9124** | — | `solve_seaturtle_wildfusion_boost`: cross-mode L2 ensemble (`0.45` `square` `MegaDescriptor-L-384` + `0.55` `original` `MiewID-MSv3`) + positive-only `DISK` `LightGlue` boost (`lg_weight=0.20`, `shortlist_k=20`, `th=0.66`, `average` linkage; `170` test clusters) |
 | **v7 (Lizard SuperPoint + Elbow)** | 2026-12-05 | **0.53128** | **0.5990** | **0.4379** | **0.4467** | **0.9124** | — | `solve_lizard_wildfusion` switched from `DISK` to `SuperPoint` (`lg_weight=0.35`, `shortlist_k=60`, `10,572` cached pairs) + removed `(205, 220)` target-count tuning in favor of unsupervised elbow threshold selection (`th=0.39`, `average` linkage; `216` test clusters) |
+| **v8 (Salamander 2-Hop Graph Prop)** | 2026-12-05 | **0.54352** | **0.6097** | **0.4379** | **0.4788** | **0.9124** | — | `solve_salamander_graph_prop`: thresholded 2-hop graph propagation (`prop_th=0.75`, `damp=1.0`) over unified `(Gallery + Query)` `0.40 DISK + 0.60 SuperPoint` matrix with separate `top-60` Gallery/Query shortlists (`0.4788` Val ARI; `0.10509` isolated Salamander Kaggle / `4×=0.4204`) |
 
-### Per-Species Kaggle Test Breakdown (Latest — v7)
+### Per-Species Kaggle Test Breakdown (Latest — v8)
 
 Isolated per-species Kaggle submissions (`submissions/species/*.csv`, target species clusters vs. single cluster for the remaining 3 species):
 
@@ -24,13 +25,27 @@ Isolated per-species Kaggle submissions (`submissions/species/*.csv`, target spe
 |---|---:|---:|---:|
 | **TexasHornedLizards** | `0.18448` | **0.7379** | — |
 | **SeaTurtleID2022** | `0.17451` | **0.6980** | `0.9124` |
-| **SalamanderID2025** | `0.09285` | **0.3714** | `0.4467` |
+| **SalamanderID2025** | **`0.10509`** | **0.4204** | **`0.4788`** |
 | **LynxID2025** | `0.07943` | **0.3177** | `0.4379` |
-| **Total / Mean** | **`0.53128`** | mean **`0.5313`** | `0.5990` *(3 spp.)* |
+| **Total / Mean** | **`0.54352`** | mean **`0.5435`** | **`0.6097`** *(3 spp.)* |
 
 ---
 
 ## Detailed Run Notes
+
+### v8 — Salamander 2-Hop Graph Propagation (`0.54352` Kaggle Test ARI)
+- **Date:** 2026-12-05
+- **Score Delta:** **`+0.01224`** vs. v7 (`0.53128` → **`0.54352`**), **`+0.26007`** vs. v1 (`0.28345` → **`0.54352`**)
+- **Configuration & Changes:**
+  - **`SalamanderID2025` (`solve_salamander_graph_prop`):**
+    - Built a unified `(Gallery + Query)` orientation-masked similarity matrix using `0.40 DISK + 0.60 SuperPoint` (`w_miew=0.0`) with separate `top-60 Gallery` and `top-60 Query` `MiewID` shortlists per image (bidirectional shortlist coverage lifted the unpropagated base from `0.4467` to `0.4547` Val ARI).
+    - Applied thresholded 2-hop graph propagation (`_propagate_2hop_thresholded`: `sim_prop = max(sim_all, damp * max_k (A[i, k] * A[k, j]))` for edges `>= prop_th`), keeping degree-`0` true singletons untouched while bridging `{g_A -- q_1 -- q_2}` chains.
+    - Selected **`prop_th=0.75, damp=1.0`** (`tau=0.78`, `delta=0.0`, `disc_ths={'top': 0.30, 'right': 0.275, 'default': 0.35}`, `linkage="average"`), lifting **Val ARI** from `0.4467` → **`0.4788`** (`+0.0321`) and **isolated Salamander Kaggle Test ARI** from `0.09285` (`4×=0.3714`) → **`0.10509`** (`4×=0.4204`).
+    - **Test Cluster Stats (`689` images):** `599` total clusters (`547/599 = 91.3%` singletons, `52` multi-image clusters holding `142/689 = 20.6%` images, `max_size=6`): `215/689` (`31.2%`) Known Lookup → `212` IDs (`+10` vs. v3) and `474/689` (`68.8%`) Discovery → `387` clusters (`337/387 = 87.1%` singletons, `-10` vs. v3).
+  - **Rejected Salamander Alternatives Tested in Session:**
+    - `solve_salamander_wildfusion_boost` (hard-neg Platt + positive boost): `0.4292` Val ARI (`1.0 * cal_m` inflated false-positive similarities, collapsing `'top'` discovery threshold to `0.02`).
+    - `solve_salamander_rerank` (`k-reciprocal` re-ranking): `0.4307` Val ARI (fixed `k1`/`k2` neighborhood polluted 1–2 image Salamander identities).
+    - `solve_salamander_lgbm` (CPU `LightGBM` pair-scorer): `0.2933` Val ARI (`639 pos` vs `35,734 hard-neg` 1:56 imbalance and overfitting).
 
 ### v7 — Lizard SuperPoint WildFusion & Unsupervised Elbow (`0.53128` Kaggle Test ARI)
 - **Date:** 2026-12-05
