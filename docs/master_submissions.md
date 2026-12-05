@@ -13,10 +13,24 @@ Submission tracking for [`notebooks/animalclef_master_colab.ipynb`](../notebooks
 | **v3 (Salamander WildFusion Ensemble)** | 2026-11-29 | **0.41796** | — | ~0.354–0.360 | **0.4467** | 0.8638 | — | Salamander WildFusion progression: `DISK` (`0.41278` Kaggle / `0.4104` Val) → `SuperPoint` (`0.4248` Val) → `solve_salamander_wildfusion_ensemble` (`0.40 DISK + 0.60 SuperPoint`, `0.4467` Val / `0.41796` Kaggle) + `SeaTurtle` two-stage/square-pad & detailed cluster stats |
 | **v4 (Lynx WildFusion Boost)** | 2026-12-01 | **0.44057** | — | **0.3869** | **0.4467** | 0.8638 | — | `solve_lynx_wildfusion_boost`: `MiewID-MSv3` + `vflip` TTA (`0.05`), `use_bridge_mask=False`, positive-only `LightGlue` boost (`SuperPoint`, `lg_weight=1.5`, `tau=0.63`, `delta=0.01`, `disc_th=0.63`, `average` linkage, `shortlist_k=60`) |
 | **v5 (Lynx K-Reciprocal Re-Ranking)** | 2026-12-03 | **0.45761** | — | **0.4379** | **0.4467** | 0.8638 | — | `solve_lynx_rerank`: Zhong et al. `k-reciprocal` re-ranking over unified `(Gallery + Query)` boosted matrix (`SuperPoint`, `lg_weight=1.5`, `k1=10`, `k2=3`, `lambda=0.80`, `tau=0.47`, `delta=0.01`, `disc_th=0.80`, `average` linkage) |
+| **v6 (SeaTurtle WildFusion Boost)** | 2026-12-05 | **0.48218** | **0.5990** | **0.4379** | **0.4467** | **0.9124** | — | `solve_seaturtle_wildfusion_boost`: cross-mode L2 ensemble (`0.45` `square` `MegaDescriptor-L-384` + `0.55` `original` `MiewID-MSv3`) + positive-only `DISK` `LightGlue` boost (`lg_weight=0.20`, `shortlist_k=20`, `th=0.66`, `average` linkage; `170` test clusters) |
 
 ---
 
 ## Detailed Run Notes
+
+### v6 — SeaTurtle WildFusion Boost (`0.48218` Kaggle Test ARI)
+- **Date:** 2026-12-05
+- **Score Delta:** **`+0.02457`** vs. v5 (`0.45761` → **`0.48218`**), **`+0.19873`** vs. v1 (`0.28345` → **`0.48218`**)
+- **Configuration & Changes:**
+  - **`SeaTurtleID2022` (progression from `v1`/`v5` baseline `0.8638` Val ARI / `0.14994` isolated Kaggle contribution):**
+    1. **Border-mean `1:1` square pad (`preprocess_seaturtle_square`):** Lifted `MegaDescriptor-L-384` Val ARI from `0.8641` (`original`) to `0.8703` (`square`).
+    2. **Cross-mode L2 ensemble (`solve_seaturtle_ensemble`, `square` `MegaDescriptor-L-384` + `original` `MiewID-MSv3`):** Selected cross-mode framing (`0.9125` peak Val ARI vs. `0.9114` for `original+original` and `0.9068` for `square+square`). Selecting `w_mega=0.45, w_miew=0.55, th=0.66, linkage="average"` reached **`0.9101` Val ARI** (`178` test clusters, `65` singletons = `36.5%`, `max=11`) and **`0.17064`** isolated Kaggle contribution (`+0.02070` over baseline).
+       - *Rejected variants:* `w_mega=0.25, linkage="complete", th=0.77` reached `0.9125` Val ARI but over-merged test into `99` clusters (`0.14151` Kaggle); `solve_seaturtle_two_stage_ensemble` (`w_mega=0.40`, `0.9042` Val ARI) scored `0.15662` Kaggle.
+    3. **Positive-only `DISK + LightGlue` boost (`solve_seaturtle_wildfusion_boost`, `AgglomerativeClustering`):** Built on top of the selected cross-mode ensemble (`w_mega=0.45`, `square` `MegaDescriptor` + `original` `MiewID`). Platt-calibrated `DISK` (`max_kps=256`, `512x512`, `original`) `LightGlue` match counts on `val_gallery` (`<=500` positive vs. `<=500` hard-negative pairs) over `shortlist_k=20` (`55,066` cached pairs), adding `lg_weight * max(0, cal_l - 0.5)` with `lg_weight=0.20, th=0.66, linkage="average"`. Lifted **Val ARI** to **`0.9124`**, producing **`170` test clusters** (`54` singletons = `31.8%`, `116` multi-image holding `446/500 = 89.2%`, `median=2.0`, `mean=2.94`, `max=11`) and **`0.17451`** isolated Kaggle contribution (`0.69804` SeaTurtle Test ARI, **`+0.02457`** over `0.14994`), lifting overall **Kaggle Test ARI** to **`0.48218`**.
+- **Observations & Next Hypotheses:**
+  - `average` linkage generalizes much better to the 500-image `SeaTurtleID2022` test split than `complete` linkage despite nearly identical Val ARI (`0.9124` vs. `0.9125`).
+  - Next target: `TexasHornedLizards` (`superpoint` / `DISK + SuperPoint` WildFusion ensemble with unsupervised elbow threshold selection).
 
 ### v5 — Lynx K-Reciprocal Re-Ranking (`0.45761` Kaggle Test ARI)
 - **Date:** 2026-12-03
