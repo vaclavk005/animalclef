@@ -14,10 +14,36 @@ Submission tracking for [`notebooks/animalclef_master_colab.ipynb`](../notebooks
 | **v4 (Lynx WildFusion Boost)** | 2026-12-01 | **0.44057** | — | **0.3869** | **0.4467** | 0.8638 | — | `solve_lynx_wildfusion_boost`: `MiewID-MSv3` + `vflip` TTA (`0.05`), `use_bridge_mask=False`, positive-only `LightGlue` boost (`SuperPoint`, `lg_weight=1.5`, `tau=0.63`, `delta=0.01`, `disc_th=0.63`, `average` linkage, `shortlist_k=60`) |
 | **v5 (Lynx K-Reciprocal Re-Ranking)** | 2026-12-03 | **0.45761** | — | **0.4379** | **0.4467** | 0.8638 | — | `solve_lynx_rerank`: Zhong et al. `k-reciprocal` re-ranking over unified `(Gallery + Query)` boosted matrix (`SuperPoint`, `lg_weight=1.5`, `k1=10`, `k2=3`, `lambda=0.80`, `tau=0.47`, `delta=0.01`, `disc_th=0.80`, `average` linkage) |
 | **v6 (SeaTurtle WildFusion Boost)** | 2026-12-05 | **0.48218** | **0.5990** | **0.4379** | **0.4467** | **0.9124** | — | `solve_seaturtle_wildfusion_boost`: cross-mode L2 ensemble (`0.45` `square` `MegaDescriptor-L-384` + `0.55` `original` `MiewID-MSv3`) + positive-only `DISK` `LightGlue` boost (`lg_weight=0.20`, `shortlist_k=20`, `th=0.66`, `average` linkage; `170` test clusters) |
+| **v7 (Lizard SuperPoint + Elbow)** | 2026-12-05 | **0.53128** | **0.5990** | **0.4379** | **0.4467** | **0.9124** | — | `solve_lizard_wildfusion` switched from `DISK` to `SuperPoint` (`lg_weight=0.35`, `shortlist_k=60`, `10,572` cached pairs) + removed `(205, 220)` target-count tuning in favor of unsupervised elbow threshold selection (`th=0.39`, `average` linkage; `216` test clusters) |
+
+### Per-Species Kaggle Test Breakdown (Latest — v7)
+
+Isolated per-species Kaggle submissions (`submissions/species/*.csv`, target species clusters vs. single cluster for the remaining 3 species):
+
+| Species | Kaggle (1/4) | Isolated Test ARI (`4×`) | Local Val ARI |
+|---|---:|---:|---:|
+| **TexasHornedLizards** | `0.18448` | **0.7379** | — |
+| **SeaTurtleID2022** | `0.17451` | **0.6980** | `0.9124` |
+| **SalamanderID2025** | `0.09285` | **0.3714** | `0.4467` |
+| **LynxID2025** | `0.07943` | **0.3177** | `0.4379` |
+| **Total / Mean** | **`0.53128`** | mean **`0.5313`** | `0.5990` *(3 spp.)* |
 
 ---
 
 ## Detailed Run Notes
+
+### v7 — Lizard SuperPoint WildFusion & Unsupervised Elbow (`0.53128` Kaggle Test ARI)
+- **Date:** 2026-12-05
+- **Score Delta:** **`+0.04910`** vs. v6 (`0.48218` → **`0.53128`**), **`+0.24783`** vs. v1 (`0.28345` → **`0.53128`**)
+- **Configuration & Changes:**
+  - **`TexasHornedLizards` (`solve_lizard_wildfusion`, Discovery-only over `274` test images):**
+    - Switched local keypoint extractor from `DISK` (`v2`–`v6`) to **`SuperPoint`** (`LIZARD_LOCAL_FEATURE = "superpoint"`, `max_kps=512`, `512x512` inner oval `0.44` + eroded non-grey foreground mask, `10,572` cached `LightGlue` pairs over `shortlist_k=60`).
+    - Kept WildFusion similarity blend (`0.65 * MiewID-MSv3 + 0.35 * log1p(SuperPoint + LightGlue)`, `ms0 > 0.5`) and `AgglomerativeClustering(linkage="average")`.
+    - Removed hardcoded `LIZARD_TARGET_CLUSTERS = (205, 220)` selection and replaced it with **unsupervised elbow threshold selection** (`LIZARD_WF_DIST_TH = None`, max perpendicular distance to normalized chord on `LIZARD_WF_THRESH_GRID = np.linspace(0.15, 0.55, 41)`), plus side-by-side elbow plot (`5.3`) and Top-10 multicluster visual inspection (`5.3.1`).
+    - Selected **`th = 0.39`** (`216` test clusters: `168` singletons, `48` multi-image, `max_size=6`), lifting isolated Lizard Kaggle contribution from `0.13537` (`0.5415` Test ARI) to **`0.18448`** (**`0.7379` Test ARI**, **`+0.1964`**) and overall **Kaggle Test ARI** to **`0.53128`**.
+- **Observations & Next Hypotheses:**
+  - `SuperPoint` outperforms `DISK` substantially on ventral horned-lizard scale/spot patterns (`+0.1964` species Test ARI), and the unsupervised elbow naturally landed at `216` clusters without target-count tuning.
+  - `LynxID2025`, `SalamanderID2025`, and `SeaTurtleID2022` unchanged from `v6`.
 
 ### v6 — SeaTurtle WildFusion Boost (`0.48218` Kaggle Test ARI)
 - **Date:** 2026-12-05
