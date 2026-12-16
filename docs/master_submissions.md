@@ -97,9 +97,9 @@ Isolated per-species Kaggle submissions (`submissions/species/*.csv`, target spe
     - Selected **`SuperPoint`** (`lg_weight=1.5`, `tau=0.63`, `delta=0.01`, `disc_th=0.63`, `linkage="average"`), lifting Lynx **Val ARI** to **`0.3869`** and **Kaggle Test ARI** to **`0.44057`**.
 - **Observations & Next Hypotheses:**
   1. **Calibration & weights note:** Further tuning of the `platt_lg` hard-negative ratio, `boost_offset`, and `lg_weight` can improve Val ARI (e.g., `DISK` at `1:3` ratio, `boost_offset=0.30`, `lg_weight=3.50` reached `0.3931` Val ARI, whereas `1:5`/`1:10` with `0.50` offset suppressed all boosts); kept the simpler `1:1` / `0.50` baseline in code rather than over-tuning coupled hyperparameters.
-  2. **Krok 2:** Apply `K-Reciprocal Re-Ranking` (Zhong et al.) over the boosted similarity matrix.
-  3. **Krok 3:** Unified `Gallery + Query` graph clustering with Leiden (`CPMVertexPartition`, dual-threshold `core_th` / `expand_th` with `min_shared >= 2`).
-  4. **Krok 4:** Pairwise `LightGBM` classifier (`GroupKFold` by identity) + unified Leiden graph.
+  2. **Step 2:** Apply `K-Reciprocal Re-Ranking` (Zhong et al.) over the boosted similarity matrix.
+  3. **Step 3:** Unified `Gallery + Query` graph clustering with Leiden (`CPMVertexPartition`, dual-threshold `core_th` / `expand_th` with `min_shared >= 2`).
+  4. **Step 4:** Pairwise `LightGBM` classifier (`GroupKFold` by identity) + unified Leiden graph.
 
 ### v3 — Salamander WildFusion & DISK+SuperPoint Ensemble (`0.41796` Kaggle Test ARI)
 - **Date:** 2026-11-29
